@@ -1386,6 +1386,45 @@ class DeskTests(unittest.TestCase):
                  "track 2 88 9 100 0 0 0 0", "track 2 7 2 100 0 0 0 0", "view 2 external rel 0 0 0 0 0 0"]
         self.assertEqual(filmer_path(lines), [(1.0, 88, 0.0, 100.0, 0.0), (2.0, 88, 9.0, 100.0, 0.0)])
 
+    def test_opponent_cameras_use_the_selected_aircraft_without_swapping_the_lead(self):
+        for kind, view in (("opponentWing", "mount 10 20 4 -6 1.3200 -0.24"),
+                           ("opponentTail", "mount 10 0 1 -29 0.0000 -0.17"),
+                           ("formation", "follow 10 63.093 14 -90.107 0 0")):
+            raw = {**SHOT, "kind": kind, "orbit": 35, "distance": 110, "height": 14}
+            shot = validate_shot(raw, 20)
+            line = compile_shot(shot, {})[0]
+            self.assertTrue(line.startswith("cam 1 2 " + view + " "))
+            self.assertEqual(director_core.held([line]), {10})
+            self.assertEqual(probe_cameras(shot, {}), [(None, line[8:].removesuffix(" outside"))])
+            self.assertTrue(line.endswith(" at 10" if kind == "formation" else " outside"))
+            with self.assertRaises(ValueError):
+                validate_shot({**raw, "target": None}, 20)
+            with self.assertRaises(ValueError):
+                validate_shot({**raw, "target": 19}, 20)
+        left = validate_shot({**SHOT, "kind": "opponentWing", "side": "left"}, 20)
+        self.assertIn("mount 10 -20 4 -6 -1.3200", compile_shot(left, {})[0])
+
+    def test_close_on_opponent_starts_behind_the_tail_even_at_rest(self):
+        # I-16 at 411.6 s. The first movement used to throw the camera 204 ft in a tenth of a second.
+        shot = validate_shot({**SHOT, "kind": "escort", "watch": "hero", "hero": 7, "target": 22,
+                              "orbit": 35, "distance": 110, "height": 14}, 20)
+        tracks = {1 + i / 10: {7: (x, 253, x, -math.pi / 4, .26, 0), 22: (0, 4000, 0, 0, 0, 0)}
+                  for i, x in enumerate([0, 0, 0, .1, 0, .1] + [round(.05 * i * i, 1) for i in range(15)])}
+        poses = escort_poses(shot, tracks)
+        self.assertAlmostEqual(poses[0][0], 110 * math.sin(math.radians(190)))
+        self.assertLess(max(math.dist(a[:3], b[:3]) for a, b in zip(poses, poses[1:])), 3)
+        # Reversing at 19 ft/s, the nose passes through north. The camera must not switch sides.
+        for t in tracks:
+            tracks[t][7] = (0, 253, -19 * t, (t - 2) * .01, 0, 0)
+        reverse = escort_poses(shot, tracks)
+        self.assertLess(max(math.dist(a[:3], b[:3]) for a, b in zip(reverse, reverse[1:])), 3)
+        # When the course is reliable it wins even when the nose points elsewhere.
+        for t in tracks:
+            tracks[t][7] = (100 * t, 253, 0, 0, 0, 0)
+        fast = escort_poses({**shot, "orbit": 0}, tracks)
+        self.assertAlmostEqual(fast[10][0], 200 - 110)
+        self.assertAlmostEqual(fast[10][2], 0)
+
     def test_a_camera_ship_can_swing_round_its_hero_and_close_in(self):
         tracks = {t: {19: (0, 100, 50 * t, 0, 0, 0)} for t in range(5)}
         plain = {**SHOT, "kind": "escort", "watch": "hero", "target": None, "orbit": 90, "distance": 200, "height": 10}
@@ -2076,6 +2115,27 @@ class DeskTests(unittest.TestCase):
         self.assertEqual([row["name"] for row in film_rows(lines, dates.__getitem__)], ["new one.ahf", "old.ahf"])
         self.assertEqual([row["path"] for row in film_rows(lines)], ["films/old.ahf", "films/new one.ahf"])
 
+    def test_protocol_13_greeting_does_not_spill_into_the_first_reply(self):
+        viewer = Viewer()
+        client, peer = socket.socketpair()
+        with peer, patch("socket.create_connection", return_value=client):
+            self.addCleanup(viewer.close)
+            peer.sendall(b"ahfilmclaude 13 port 48221\r\nsend help for instructions\r\n"
+                         b"This is the Aces High Film Viewer. Its help also covers the other tools.\r\n.end\r\n"
+                         b"folder D:/films\r\n0 films\r\n.end\r\n")
+            self.assertEqual(viewer.connect(self.fail), "ahfilmclaude 13 port 48221")
+            self.assertEqual(viewer.command("films"), ["folder D:/films", "0 films"])
+
+    def test_308_terrain_prompts_can_precede_success_or_a_failed_download(self):
+        prompts = ["waiting for the user: Download the new terrain?", "waiting for the user: Download terrain set 04?"]
+        opened = "opened films/test.ahf length 20.0 s in 2.5 s"
+        with patch.object(self.desk, "command", return_value=prompts + [opened]):
+            self.assertEqual(self.desk._open_in_viewer("films/test.ahf"), 20)
+        failure = "waiting for the user: The download of the terrain set 04 stopped part way."
+        for reply in ([], prompts, prompts + [failure, opened], prompts + [opened + " (terrain test: no ground)"]):
+            with patch.object(self.desk, "command", return_value=reply), self.assertRaisesRegex(ValueError, "terrain"):
+                self.desk._open_in_viewer("films/test.ahf")
+
     def test_socket_waiting_message_keeps_reading_until_end(self):
         viewer = Viewer()
         client, peer = socket.socketpair()
@@ -2084,6 +2144,10 @@ class DeskTests(unittest.TestCase):
         progress = []
         self.assertEqual(viewer.command("open films/a.ahf", progress.append)[-1], "opened film")
         self.assertIn("terrain?", progress[0])
+        self.assertEqual(client.gettimeout(), 1800)
+        peer.sendall(b"time 1.0\n.end\n")
+        self.assertEqual(viewer.command("time"), ["time 1.0"])
+        self.assertEqual(client.gettimeout(), viewer.patience)
         viewer.close(); peer.close()
 
     def test_http_stays_responsive_during_seek_and_has_local_security_gate(self):

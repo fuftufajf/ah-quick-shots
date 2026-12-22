@@ -6,19 +6,21 @@ import uuid
 from trails import SECONDS, STYLE, colour
 from viewer_socket import number, safe_text
 
-# Cameras on the lead aircraft, from the viewer's `help director` table: right, up, ahead (feet from the
+# Airframe cameras, including the two opponent views measured on the I-16. Right, up, ahead (feet from the
 # pilot's eye), yaw, pitch (radians), for the right-hand side.
 MOUNTS = {"nose": (0, 3.2, 16, math.pi, -.09), "shoulder": (1.4, 3.6, -2.5, 0, -.07),
-          "belly": (0, -4.5, -6, 0, .09), "gear": (9, -6, -6, .7, .14)}
-# pair, follow, fixed, ambush and escort stand anywhere around an aircraft: `orbit` degrees round it, `distance`
+          "belly": (0, -4.5, -6, 0, .09), "gear": (9, -6, -6, .7, .14),
+          "opponentWing": (20, 4, -6, 1.32, -.24), "opponentTail": (0, 1, -29, 0, -.17)}
+OPPONENT = ("opponentWing", "opponentTail", "formation")
+# pair, follow, formation, fixed, ambush and escort use `orbit` degrees round the aircraft, `distance`
 # and `height` feet. fixed stands still by the hero's path; ambush stands still by the target's, watching the
 # target; escort is a camera ship flying its own line beside the two of them.
-KINDS = ("pair", "follow", "fixed", "ambush", "escort", "wing", "cockpit", "weapon", "recorded", "airframe", *MOUNTS)
+KINDS = ("pair", "formation", "follow", "fixed", "ambush", "escort", "wing", "cockpit", "weapon", "recorded", "airframe", *MOUNTS)
 WATCH = ("both", "hero", "target")  # whom a camera ship keeps in its picture
 # Where a shot saved before `orbit` existed stood. `side` now only picks the wing, shoulder or gear leg.
 SIDES = {"right": 90, "left": -90, "rear": 0, "front": 180, "top": 0}
-# The camera travels with the lead aircraft (or is the pilot's own view): no tracks needed.
-RIDES = ("follow", "wing", "cockpit", "weapon", "recorded", "airframe", *MOUNTS)
+# Cameras carried by either aircraft, including the pilot view. No tracks needed.
+RIDES = ("formation", "follow", "wing", "cockpit", "weapon", "recorded", "airframe", *MOUNTS)
 # Where the free camera on the airframe sits (`airframe`): feet to the right, up and ahead of the pilot's eye.
 PLACE = (("right", -150, 150), ("up", -60, 60), ("ahead", -150, 150))
 # What a keyframe of the observer holds, with the limits each has on a shot: where the ship sits and its lens. A
@@ -56,7 +58,7 @@ def validate_shot(raw, length):
     shot["watch"] = raw.get("watch", "both")
     if shot["watch"] not in WATCH:
         raise ValueError("A camera ship watches both aircraft, its hero or its target")
-    two = shot["kind"] in ("pair", "ambush") or (shot["kind"] == "escort" and shot["watch"] != "hero")
+    two = shot["kind"] in ("pair", "ambush", *OPPONENT) or (shot["kind"] == "escort" and shot["watch"] != "hero")
     if shot["hero"] is None or shot["target"] == shot["hero"] or (two and shot["target"] is None):
         raise ValueError("Choose the lead aircraft and, for a shot of two, a different second aircraft")
     if kind == "escort":
@@ -449,12 +451,24 @@ def escort_poses(shot, tracks, step=None, seen=None):
     # the hero's own line of flight, `pair` off the line through both.
     solo = pair = None
     if any(hero for _both, hero, _target in mix):
-        heading = _smooth([(lead[min(last, i + 1)][0] - lead[max(0, i - 1)][0], lead[min(last, i + 1)][2] - lead[max(0, i - 1)][2])
-                           for i in range(len(times))], reach)
-        behind, sweep, solo = 0, math.radians(shot.get("sweep", 0)), []
-        for i, move in enumerate(heading):
-            if math.hypot(*move) > 1e-6:  # standing still, it keeps the heading it had
-                behind = math.atan2(-move[0], -move[1])
+        # Average elapsed time along with displacement. The first and last samples span just one step.
+        motion = []
+        for i in range(len(times)):
+            a, b = max(0, i - 1), min(last, i + 1)
+            motion.append((lead[b][0] - lead[a][0], lead[b][2] - lead[a][2], (b - a) * per))
+        sweep, solo, drift = math.radians(shot.get("sweep", 0)), [], 0.0
+        for i, (dx, dz, elapsed) in enumerate(_smooth(motion, reach)):
+            # Tracks round positions to tenths of a foot. At rest or taxi speed, use the tail bearing
+            # from the aircraft's yaw. Blend into the course between roughly 8 and 30 ft/s.
+            speed = math.hypot(dx, dz) / elapsed if elapsed > 0 else 0
+            course = math.atan2(-dx, -dz)
+            if speed >= 30:
+                behind, drift = course, 0.0
+            else:
+                tail = math.pi - tracks[times[i]][shot["hero"]][3]
+                # Unwrap the difference while blending, even if a vehicle reverses across 180 degrees.
+                drift = drift + math.remainder(course - tail - drift, math.tau) if speed > 8 else 0.0
+                behind = tail + _ease(max(0, (speed - 8) / 22)) * drift
             solo.append((behind - turns[i] - sweep * (i / last if last else 0), 0))
     if not alone:
         # Where the line from the other aircraft through the hero points, turning the short way round from one
@@ -666,6 +680,11 @@ def _mount(shot):
     turn, tilt = math.radians(shot.get("turn", 0)), math.radians(shot.get("tilt", 0))
     if shot["kind"] == "cockpit":
         return f"mount {shot['hero']} 0 0 0 {turn:g} {tilt:g} 0 {fov:.8f}"
+    if shot["kind"] == "formation":
+        # Native follow keeps the horizon level. The older "follow" shot below banks with the aircraft.
+        orbit, d = math.radians(shot["orbit"]), shot["distance"]
+        return (f"follow {shot['target']} {math.sin(orbit) * d:.3f} {shot['height']:g} {-math.cos(orbit) * d:.3f} "
+                f"0 0 {roll:.8f} {fov:.8f}{target}")
     if shot["kind"] == "follow":
         # Fastened to the airframe, so it stays behind (or beside) however the aircraft turns, loops or rolls.
         # Aimed a little above the aircraft: it sits low in the frame with the horizon over it.
@@ -680,7 +699,8 @@ def _mount(shot):
         return f"mount {shot['hero']} {24 * left} {shot['height']:g} -6 {turn:g} {tilt:g} {roll:.8f} {fov:.8f}{target}"
     right, up, ahead, yaw, pitch = MOUNTS[shot["kind"]]
     # Only over the shoulder does the camera turn to hold the other aircraft; the rest look at the airframe.
-    return (f"mount {shot['hero']} {right * left:g} {up:g} {ahead:g} {yaw * left + turn:.4f} {pitch + tilt:g} {roll:.8f} {fov:.8f}"
+    carrier = shot["target"] if shot["kind"] in OPPONENT else shot["hero"]
+    return (f"mount {carrier} {right * left:g} {up:g} {ahead:g} {yaw * left + turn:.4f} {pitch + tilt:g} {roll:.8f} {fov:.8f}"
             + (target if shot["kind"] == "shoulder" else ""))
 
 
@@ -725,7 +745,7 @@ def compile_shot(shot, tracks):
     if shot["kind"] == "weapon":
         # Rides the aircraft until its next bomb, rocket or torpedo leaves, then the weapon down to the blast.
         return [f"cam {stamp(start)} {duration:g} weapon {hero}"]
-    if shot["kind"] == "cockpit":
+    if shot["kind"] in ("cockpit", "formation"):
         return [f"cam {stamp(start)} {duration:g} {_mount(shot)}"]
     if shot["kind"] in RIDES:
         return [f"cam {stamp(start)} {duration:g} {_mount(shot)} outside"]

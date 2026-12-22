@@ -55,7 +55,8 @@ time, its kill message, Play went on after the kill). Before the clip is made
 the desk reads who was around: if the moment's aircraft never comes within
 3,000 ft while another passes within 1,500 ft, the nearer one is taken.
 Who was around is measured over the shot's own stretch, again whenever its ends
-have moved and rest: Opponent offers whoever comes within 3,000 ft there. The
+have moved and rest. The nearest eight are considered. Opponent shows those
+within 3,000 ft and More opponents lets you choose a more distant one. The
 observer and Rate cameras frame you and that one opponent only; a third
 aircraft is in the picture by chance. A shot that spans fights with two
 opponents is better made as two shots.
@@ -121,8 +122,9 @@ still to set the view on (drag, wheel, sliders); Play then renders the shot
 through it. A camera already played comes back from its file. Nothing is saved
 until Add to cut (or Update shot); the draft stands in for any saved shot it
 overlaps while you look. Opponent lists the aircraft that come within 3,000 ft
-of you in the shot, nearest first with their closest distance: one click makes
-another the opponent. A shot whose camera films you alone names no opponent;
+of you in the shot, nearest first. More opponents lists more distant aircraft
+from the same eight, so a wing, tail or Follow shot can reach them too.
+A shot whose camera films you alone names no opponent;
 the two-aircraft cameras then take whoever comes nearest.
 
 - You in front / Opponent in front — the camera stands on the line through both
@@ -288,8 +290,17 @@ the two-aircraft cameras then take whoever comes nearest.
 - Close on you, Close on opponent — the same ship watching one aircraft alone
   from any side (front quarter first; drag the picture round it). The viewer
   holds that aircraft in the middle of the picture, so it can fill the frame
-  and show its detail. An opponent leaves the film at his kill message: after
+  and show its detail. When the aircraft stands still or taxis, the camera
+  takes its bearing from the fuselage. Between 8 and 30 ft/s it blends into
+  the direction of travel. An opponent leaves the film at his kill message: after
   it the picture is empty.
+- Opponent wing and Opponent tail ride the selected opponent. The wing
+  camera looks in from the right. Side switches wings on the full desk.
+  The tail camera looks forward along the fuselage. Drag to turn either
+  camera. Both positions were checked on a taxiing I-16 in Film Viewer 3.08.
+- Follow opponent uses Film Viewer's level `follow` camera. It holds the
+  opponent in frame while the aircraft banks. Drag to move around the
+  aircraft or change height. A loop can turn its heading around abruptly.
 - Over your shoulder, From your wing — cameras on your airframe that turn to
   hold the opponent: a piece of your aircraft close, him beyond.
 - Behind you — fastened to your airframe behind the tail, so it stays there
@@ -310,9 +321,9 @@ the two-aircraft cameras then take whoever comes nearest.
   opens above and behind the right wing, looking along it. Keep this place keeps
   it under the aircraft's type (as `planes long` names it, so the playhead must
   be where that aircraft flies); choosing the camera on that type opens at the
-  first place kept. Film Viewer moves the flaps in a film, not the ailerons or
-  elevators (a 105°/s roll of a La-7 showed them still): it shows flaps, the
-  belly and the wing, not the controls working.
+  first place kept. The recording Typhoon's controls appeared still in the
+  3.08 tests. On another pilot's I-16 the aileron, rudder and elevator moved
+  during the take-off roll. Check the aircraft and angle before cutting.
 - Ride the bomb — from just before a release to the blast; offered when a bomb,
   rocket or torpedo leaves during the shot. A drop moment starts with it.
 
@@ -964,6 +975,19 @@ What the film tells, measured:
 - **Not in the film:** indicated airspeed, throttle, fuel, ammunition left, flaps, gear, angle of attack,
   damage, the controls, the aircraft type and side, the terrain's height, the wind, and other players'
   rounds and hits.
+
+## Film Viewer 3.08 (22 December 2026)
+
+The 64-bit DX11 viewer is in `ah64/ahfilm.exe`. Protocol 13 adds a longer greeting and a `tools`
+command for discovering other editors. Quick Shots reads the whole greeting through `.end` and
+still uses the same camera, track and video commands. To replay a fixed F5 view saved in a new
+recording, choose Cockpit and turn on As recorded. HiTech also fixed the tilted view of the
+airfield after the recorder dies.
+
+On the first open of an older terrain, the viewer can send several download questions before
+the `opened` line. The desk allows up to 30 minutes for a reply after a question. Even a failed
+terrain set download can be followed by `opened`, so Quick Shots checks both before reading
+events and tracks. Recheck low shots on the new terrain and water.
 
 ## What was measured in the viewer, and what would help
 

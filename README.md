@@ -23,7 +23,7 @@ does not read the viewer's memory or its film files.
 ## What you need
 
 - Windows
-- Aces High III **Film Viewer 3.07 Patch 3 or newer** (the game updates itself when you start it)
+- Aces High III Film Viewer 3.08 (64-bit Windows, DirectX 11). Older viewers from 3.07 Patch 3 still work with compatible films.
 - a current browser
 
 That is all with the Windows package. Run from the source code instead, it
@@ -32,6 +32,10 @@ optionally, **ffmpeg** on the PATH: it makes the motion blur, the data
 overlay and the Assembly's video. The package brings both.
 
 ## Start
+
+After updating to 3.08, let the game finish downloading its graphics before opening Film Viewer.
+When opening an older film, check the Viewer window for a terrain download. A second prompt may
+ask for the terrain set. Let both finish before continuing. If the download stops, reopen the film.
 
 1. Download **AH-Quick-Shots-Windows.zip** (about 50 MB) from the
    [latest release](https://github.com/fuftufajf/ah-quick-shots/releases/latest).
@@ -105,6 +109,9 @@ page.)
 - **Observer** flies beside you and films the fight. It films Both of you,
   Only you or Only him.
 - **Tripod** stands still, turns and zooms to follow.
+- Choose an opponent for Opponent wing, Opponent tail or Follow opponent.
+  The first two ride the aircraft. Follow opponent keeps the horizon level.
+  Close on opponent follows the heading at low speed, then the flight path.
 - **Pilot's view** is what you saw from the cockpit; it has nothing to move.
 - **Ride the bomb** follows a bomb you dropped from the release to the blast,
   when there is one in the shot.
@@ -174,6 +181,8 @@ marked, and goes to the Recycle Bin when you open the next.
      press K) for a second point: the camera travels from one to the other in
      a straight line, and Goes says how: Smooth, Ease in, Ease out or Linear.
      A tripod or a path copied, or trimmed, to another part stays where it was.
+   - For a distant subject, check More opponents. With Opponent wing,
+     use Side to switch wings. Drag the picture to aim either mounted camera.
    - The rest: you or the opponent in front, close views, over your shoulder,
      from your wing, behind you, fly-bys, the cockpit (straight ahead, or as
      you looked in the fight), cameras on the airframe, riding the bomb.

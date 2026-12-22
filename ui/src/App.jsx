@@ -4,6 +4,7 @@ import {Assembly} from "./Assembly.jsx";
 import {ANGLES, EASES, FREE, anchored, angleOf, bestVariant, candidates, castOf, clipKey, copyName, dollyCamera, dragCamera, fights, lastVideo, takeName, when, frameOf, keyAt, keyBeside, keyable, looseness, reframe, toggleKey, filterMoments, fitShot, formatTime, howLong, killSequence, landingSequence, sequenceOf, takeoffSequence, turnable, lens, momentLabel, newShot, ownKills, ratingLabel, renderCost, request, trimShot, cutCost, videoRows, zoomCamera, dayOf, killShot, momentSentence} from "./desk.js";
 
 const KINDS = [["fight", "Fights"], ["mine", "Mine"], ["kill", "Kills"], ["drop", "Drops"], ["", "All"]];
+const AIM = ["cockpit", "nose", "belly", "gear", "airframe", "opponentWing", "opponentTail"];
 // key, label, unit, min, max, step, the cameras it moves (null: every camera with a lens of its own)
 const TUNING = [["orbit", "Around", "°", -180, 180, 1, FREE], ["distance", "Distance", "ft", 20, 1500, 5, FREE],
   ["height", "Height", "ft", -300, 600, 1, [...FREE, "wing"]], ["fov", "Lens (zoom)", "°", 6, 120, 1, null], ["roll", "Roll", "°", -45, 45, 1, null],
@@ -11,8 +12,7 @@ const TUNING = [["orbit", "Around", "°", -180, 180, 1, FREE], ["distance", "Dis
   ["sweep", "Swing round", "°", -180, 180, 5, ["escort"], true], ["closer", "Ends at", "ft", 20, 1500, 5, ["escort"], true],
   // How many seconds of your path the observer flies the average of: more, and it follows you less closely.
   ["loose", "Looseness", " s", 1, 10, 1, ["escort"]],
-  // Cameras on the airframe that never lock on him: where they look (a drag on the picture does the same).
-  ["turn", "Turn (left +)", "°", -180, 180, 1, ["cockpit", "nose", "belly", "gear", "airframe"]], ["tilt", "Tilt (up +)", "°", -89, 89, 1, ["cockpit", "nose", "belly", "gear", "airframe"]],
+  ["turn", "Turn (left +)", "°", -180, 180, 1, AIM], ["tilt", "Tilt (up +)", "°", -89, 89, 1, AIM],
   // Where the camera on your airframe sits: feet from the pilot's eye.
   ["right", "Right", "ft", -100, 100, 1, ["airframe"]], ["up", "Up", "ft", -30, 30, 1, ["airframe"]], ["ahead", "Ahead", "ft", -100, 60, 1, ["airframe"]]];
 const AS_FLOWN = ["recorded", "weapon"];
@@ -46,17 +46,18 @@ const TAIL = "#b9ff9e";
 // 30 it is slower, the viewer rendering four passes, eight at 4K). A shot saved before shots kept their effects has these too, whatever is set since.
 const FIRST = {blur: true};
 const CHUNK = 10;  // seconds of film per preview when no shot is selected
-const NEAR = 3000;  // feet: an aircraft that never comes this close is a dot, not someone to film
+const NEAR = 3000;  // feet for automatic selection. A camera on the opponent can film a more distant one.
 // The simple desk, what a released package shows: made for someone who never cut a film and is not at ease with a
 // computer. One step on screen at a time, each a question with one navy button onward; large text and buttons; a
 // visible button for everything a drag or the wheel does; sentences instead of terms. Same desk, same actions.
 const STEPS = [["replay", "Replay"], ["moment", "Moment"], ["camera", "Camera"], ["video", "Video"]];
 const ASKS = {replay: "Which replay do you want to make a video from?", moment: "Which moment do you want to film?",
   camera: "How should the camera film it?", video: "Ready to make your video?"};
-// Its cameras: the observer (alone with you when nobody is near), the tripod, your own eyes, and the bomb's ride
-// when one is dropped in the shot. The key is the full desk's camera, or "recorded" for the pilot's view as flown.
+// Opponent views share their labels and presets with the full desk.
+const OPPONENT = ANGLES.filter(a => ["closeThem", "opponentWing", "opponentTail", "formation"].includes(a.key));
 const CARDS = [["escort", "Observer", "Flies beside you and films the fight"], ["tripod", "Tripod", "Stands still, turns and zooms to follow"],
-  ["recorded", "Pilot's view", "What you saw from the cockpit"], ["weapon", "Ride the bomb", "From the release to the blast"]];
+  ["recorded", "Pilot's view", "What you saw from the cockpit"], ["weapon", "Ride the bomb", "From the release to the blast"],
+  ...OPPONENT.map(a => [a.key, a.label, a.hint, true])];
 const AS_SEEN = {key: "recorded", rate: false, make: c => [{kind: "recorded", hero: c.lead, target: null}]};
 // One question about quality, each answer a size and whether motion blur is on: [key, label, size, blur, what it gives].
 const LEVELS = [["quick", "Quick", "final", false, "Sharp, plain motion"], ["good", "Good", "final", true, "Smooth motion, like film"],
@@ -501,7 +502,8 @@ export function App() {
     if (draft) change({...draft, start, end}); else fresh(start, end);
   }
   function angle(a) {
-    let next = {...draft, roll: 0, watch: "both", keys: undefined, path: undefined, loose: undefined, zoom: undefined, ride: undefined, ...bestVariant(a, stage, scores).variant};
+    let next = {...draft, roll: 0, watch: "both", keys: undefined, path: undefined, loose: undefined, zoom: undefined, ride: undefined,
+      sweep: undefined, closer: undefined, ...bestVariant(a, stage, scores).variant};
     if (next.path === "own") next = toggleKey(next, at);  // the tripod: pinned to the sky where it is at the playhead
     const model = desk.planes.find(p => p.id === next.hero)?.model, first = (desk.mounts || []).find(m => m.model === model);
     if (next.kind === "airframe" && first) next = {...next, ...placeOf(first)};  // the first place kept for this aircraft type
@@ -816,7 +818,7 @@ export function App() {
   const still = desk.preview?.kind === "image" ? desk.preview : null;
   // A tripod goes where a click lands on the ground, seen through a camera that stands in the world: not one riding
   // an aircraft (Behind you is a chase camera), and on a still, not a clip or a video.
-  const groundable = Boolean(draft) && FREE.includes(draft.kind) && draft.kind !== "follow" && Boolean(still) && !video && !clip && !conflict;
+  const groundable = Boolean(draft) && FREE.includes(draft.kind) && !["follow", "formation"].includes(draft.kind) && Boolean(still) && !video && !clip && !conflict;
   const picking = standing && groundable;
   // Waiting is said large, over the picture, except where the picture is what is being watched: a stretch playing
   // in the viewer's window and a camera's still that is back within a second.
@@ -845,11 +847,20 @@ export function App() {
   if (cast.lead != null && !planes.some(p => p.id === cast.lead)) planes.push({id: cast.lead, name: `${called(cast.lead)} · not at the playhead`});
   // Who to film you with: the aircraft that come near in this shot, nearest first. A name comes from the viewer,
   // else from a kill message that carried the id.
-  const near = draft && desk.nearby && desk.nearby.hero === cast.lead && desk.nearby.start < draft.end && desk.nearby.end > draft.start
-    ? desk.nearby.aircraft.filter(a => a.id !== cast.lead && (a.closest <= NEAR || a.id === cast.other)) : [];
+  const around = draft && desk.nearby && desk.nearby.hero === cast.lead && desk.nearby.start < draft.end && desk.nearby.end > draft.start
+    ? desk.nearby.aircraft.filter(a => a.id !== cast.lead) : [];
+  const near = around.filter(a => a.closest <= NEAR || a.id === cast.other);
+  const distant = around.filter(a => a.closest > NEAR && a.id !== cast.other);
   // A shot whose camera films you alone (saved from your tail, say) names no opponent: the two-aircraft cameras
   // then offer whoever comes nearest, instead of going grey.
   const stage = cast.other == null && near.length ? {...cast, other: near[0].id} : cast;
+  const choices = simple ? around : distant;
+  const opponents = choices.length > 0 && <select aria-label={simple ? "Opponent" : "More opponents"} disabled={conflict}
+    value={simple && around.some(a => a.id === stage.other) ? stage.other : ""}
+    onChange={e => e.target.value && recast({...cast, other: Number(e.target.value)})}>
+    <option value="" disabled>{simple ? "Choose opponent" : "More opponents"}</option>
+    {choices.map(a => <option key={a.id} value={a.id}>{a.name || called(a.id)}{a.model ? ` (${a.model})` : ""} · {a.closest.toLocaleString()} ft</option>)}
+  </select>;
   const rateKey = draft ? JSON.stringify([draft.start, draft.end, stage]) : "";
   const scores = rated === rateKey ? Object.fromEntries(desk.proposals.map(p => [p.id, p])) : {};
   const movable = Boolean(draft) && (FREE.includes(draft.kind) || turnable(draft)) && !video && !conflict;
@@ -997,7 +1008,7 @@ export function App() {
             {upright && !simple && (video || clip || still) && <div className="reel-guide" aria-hidden="true"/>}
             {adjustable && !simple && <div className={`hud ${rolling || live ? "dim" : ""}`}>
               {CORNERS.map(([corner, label]) => {
-                const rows = tuning.filter(row => HUD[row[0]][0] === corner), sided = corner === "place" && ["wing", "shoulder", "gear"].includes(draft.kind);
+                const rows = tuning.filter(row => HUD[row[0]][0] === corner), sided = corner === "place" && ["wing", "opponentWing", "shoulder", "gear"].includes(draft.kind);
                 return (rows.length > 0 || sided) && <div key={corner} className={`corner ${corner}`} role="group" aria-label={label}>
                   {rows.map(([key, , unit, min, max, step]) => {
                     const [, Icon, name, tip] = HUD[key], value = cam[key] ?? (key === "loose" ? looseness(draft) : 0);
@@ -1087,7 +1098,8 @@ export function App() {
 
         <div className="angles panel">{simple ? draft && <>
           {problems[draft.id] && <p className="problem" role="alert">{problems[draft.id]}</p>}
-          <div className="angle-list">{CARDS.filter(([key]) => key !== "weapon" || dropInShot).map(([key, label, says]) =>
+          {opponents && <div className="set"><h3>Opponent</h3>{opponents}</div>}
+          <div className="angle-list">{CARDS.filter(([key, , , pair]) => (!pair || stage.other != null) && (key !== "weapon" || dropInShot)).map(([key, label, says]) =>
             <button key={key} className={`angle ${onCard === key ? "selected" : ""}`} disabled={conflict || stage.lead == null} onClick={() => card(key)}><strong>{label}</strong><small>{says}</small></button>)}</div>
           {watching && onCard === "escort" && <div className="set"><h3>It films</h3><div className="presses">
             <button aria-pressed={watching === "both"} disabled={conflict || stage.other == null} onClick={() => watch("both")}>Both of you</button>
@@ -1117,6 +1129,7 @@ export function App() {
                 {cast.lead == null && <option value="">Choose</option>}{planes.filter(p => p.id !== cast.other).map(p => <option key={p.id} value={p.id}>{p.name}{p.model ? ` · ${p.model}` : ""}{p.recorder ? " · recorder" : ""}</option>)}</select>
               <span>Opponent · closest approach</span>
               {near.map(a => <button key={a.id} aria-pressed={cast.other === a.id} disabled={conflict} onClick={() => recast({...cast, other: a.id})} title={`Closest ${a.closest.toLocaleString()} ft, mostly ${a.typical.toLocaleString()} ft away in this shot`}>{a.name || called(a.id)}{a.model ? ` (${a.model})` : ""} · {a.closest.toLocaleString()} ft</button>)}
+              {opponents}
               {cast.other != null && !near.some(a => a.id === cast.other) && <button aria-pressed="true">{called(cast.other)}</button>}
               {cast.other != null && <button disabled={conflict} onClick={() => recast({...cast, other: null})}>Nobody</button>}
               {cast.other == null && !near.length && <span className="note">{desk.nearby?.hero === cast.lead ? `Nobody comes within ${NEAR.toLocaleString()} ft of you in this shot` : "Play the shot to see who is near"}</span>}

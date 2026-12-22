@@ -79,8 +79,8 @@ def to_recycle_bin(paths):
 
 
 def held(lines):
-    """The aircraft a shot's `cam` lines name (`mount <id>`, `at <id>`)."""
-    return {int(ident) for line in lines for ident in re.findall(r"\b(?:mount|at) (\d+)", line)}
+    """The aircraft a shot's `cam` lines name (`mount <id>`, `follow <id>`, `at <id>`)."""
+    return {int(ident) for line in lines for ident in re.findall(r"\b(?:mount|follow|at) (\d+)", line)}
 
 
 class Conflict(ValueError):
@@ -695,6 +695,17 @@ class Desk:
         with self.lock:
             self.data.update(now=seconds, planes=planes)
 
+    def _open_in_viewer(self, film):
+        # 3.08 can ask for both a converted terrain and its terrain set before confirming the open.
+        reply = self.command("open " + film)
+        opened = next((line for line in reply if line.startswith("opened ")), "")
+        match = re.search(r"^opened .+ length (\d+(?:\.\d+)?) s\b", opened)
+        if any(line.startswith("waiting for the user:") and "stopped part way" in line for line in reply):
+            raise ValueError("Film Viewer stopped downloading the terrain. Reopen the film and finish the download.")
+        if not match or "no ground" in opened[match.end():]:
+            raise ValueError("Check the terrain in Film Viewer before editing this film")
+        return float(match[1])
+
     def _open(self, film):
         if film not in {row["path"] for row in self.data["films"]}:
             raise ValueError("Choose a film from the viewer library")
@@ -702,14 +713,11 @@ class Desk:
         self.compiled, self.paths, self.reads, self.own, self.applied, self.flight = {}, {}, {}, [], None, None
         with self.lock:
             self.data.update(project=None, preview=None, planes=[], problems={}, nearby=None, airfield=None, flight=None, stand=None, assembly=None)
-        reply = self.command("open " + film)
-        match = re.search(r" length ([\d.]+) s", reply[0])
-        if not match or "no ground" in reply[0]:
-            raise ValueError("Check the terrain in Film Viewer before editing this film")
+        duration = self._open_in_viewer(film)
         # The viewer tells a film's length rounded to 0.1 s, and `tracks` leaves out a moment past the real end
         # (measured: a film "384.5 s" long had a snapshot at 384.48 and none at 384.5), so a shot reaching the
         # told length could not be filmed. The desk's film ends a twentieth of a second sooner: inside the film.
-        length = round(max(.1, float(match[1]) - .05), 2)
+        length = round(max(.1, duration - .05), 2)
         events = []
         for line in self.command("events kill,land,guns,impact,hit,drop"):
             if line.startswith("event "):

@@ -168,7 +168,7 @@ export function castOf(shot, planes) {
 }
 
 // Cameras that stand anywhere round an aircraft: `orbit` degrees round it, `distance` and `height` feet.
-export const FREE = ["pair", "follow", "fixed", "ambush", "escort"];
+export const FREE = ["pair", "follow", "formation", "fixed", "ambush", "escort"];
 // The lens that makes a 38 ft fighter a quarter of the picture's width from that far.
 export const lens = distance => Math.round(2 * Math.atan(38 / (distance * .5)) * 180 / Math.PI);
 // Close first: unrated, the nearer aircraft should dominate the picture. Further back the lens grows longer, so
@@ -206,6 +206,12 @@ export const ANGLES = [
   {key: "closeThem", label: "Close on opponent", hint: "His aircraft big, from any side", pair: true, rate: false,
     make: c => [145, -145, 35, -35, 90, -90].map(orbit =>
       ({kind: "escort", watch: "hero", hero: c.other, target: c.lead, orbit, distance: 110, height: 14, fov: 28}))},
+  {key: "opponentWing", label: "Opponent wing", hint: "Look in from the wingtip", pair: true, rate: false,
+    make: c => SIDES.map(side => ({kind: "opponentWing", hero: c.lead, target: c.other, side, turn: 0, tilt: 0, fov: 72}))},
+  {key: "opponentTail", label: "Opponent tail", hint: "Look along the fuselage", pair: true, rate: false,
+    make: c => [{kind: "opponentTail", hero: c.lead, target: c.other, side: "right", turn: 0, tilt: 0, fov: 72}]},
+  {key: "formation", label: "Follow opponent", hint: "Keep the horizon level", pair: true, rate: false,
+    make: c => [{kind: "formation", hero: c.lead, target: c.other, orbit: 35, distance: 110, height: 14, fov: 28}]},
   {key: "shoulder", label: "Over your shoulder", hint: "Your canopy close, him beyond", pair: true,
     make: c => SIDES.map(side => ({kind: "shoulder", hero: c.lead, target: c.other, side, fov: 66}))},
   {key: "wing", label: "From your wing", hint: "Wingtip camera locked on him", pair: true,
@@ -248,7 +254,7 @@ const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 // aircraft, and up when the hand goes down. A long lens moves finer. `width` is the picture's in pixels.
 // Cameras on the airframe turn where they look instead: the scene follows the hand, as a free camera's does.
 // Over your shoulder and from your wing, locked on him, they keep him in frame and do not turn.
-const AIRFRAME = ["cockpit", "nose", "belly", "gear", "airframe", "wing", "shoulder"];
+const AIRFRAME = ["cockpit", "nose", "belly", "gear", "airframe", "opponentWing", "opponentTail", "wing", "shoulder"];
 export const turnable = shot => AIRFRAME.includes(shot.kind) && !(["shoulder", "wing"].includes(shot.kind) && shot.target != null);
 export function dragCamera(shot, dx, dy, width) {
   if (AIRFRAME.includes(shot.kind)) {
