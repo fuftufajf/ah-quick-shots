@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {ANGLES, angleOf, bestVariant, candidates, castOf, clipKey, copyName, dollyCamera, dragCamera, fights, lastVideo, takeName, fitShot, killSequence, landingSequence, ownKills, sequenceOf, turnable, takeoffSequence, formatTime, filterMoments, isMine, momentLabel, newShot, ratingLabel, trimShot, zoomCamera, dayOf, killShot, momentSentence} from './desk.js';
+import {ANGLES, anchored, angleOf, reframe, bestVariant, candidates, castOf, clipKey, copyName, dollyCamera, dragCamera, fights, lastVideo, takeName, fitShot, killSequence, landingSequence, ownKills, sequenceOf, turnable, takeoffSequence, formatTime, filterMoments, isMine, momentLabel, newShot, ratingLabel, trimShot, zoomCamera, dayOf, killShot, momentSentence} from './desk.js';
 const event = {time:199, kind:'kill', text:'Hawk Raven 1 19 10', fields:['Hawk','Raven','1','19','10']};
 assert.equal(formatTime(195.3), '03:15.3');
 assert.equal(filterMoments([event], 'Raven 03:19', 'kill').length, 1);
@@ -97,7 +97,18 @@ const tail = {kind:'follow', orbit:0, distance:80, height:16, fov:65};
 assert.ok(dragCamera(tail, 100, 0, 960).orbit < 0 && dragCamera({...tail, kind:'pair'}, 100, 0, 960).orbit > 0);
 assert.ok(dragCamera(tail, 0, 100, 960).height > 16 && Math.abs(dragCamera({...tail, orbit:175}, -400, 0, 960).orbit) <= 180);
 assert.deepEqual([zoomCamera(tail, true).fov, zoomCamera(tail, true).distance, zoomCamera({...tail, fov:7}, true).fov, zoomCamera({...tail, fov:6}, false).fov], [58, 80, 6, 7]);
-assert.deepEqual([dollyCamera(tail, true).distance, dollyCamera(tail, true).fov, dollyCamera(tail, false).distance, dollyCamera({...tail, distance:21}, true).distance, dollyCamera({...tail, distance:9500}, false).distance], [72, 65, 88, 20, 10000]);
+assert.deepEqual([dollyCamera(tail, true).distance, dollyCamera(tail, true).fov, dollyCamera(tail, false).distance, dollyCamera({...tail, distance:21}, true).distance, dollyCamera({...tail, distance:59000}, false).distance], [72, 65, 88, 20, 60000]);
+for (const key of ['opponentWing', 'opponentTail', 'formation']) {
+  const angle = ANGLES.find(a => a.key === key);
+  assert.ok(angle.pair && angle.rate === false);
+  const preset = angle.make(cast)[0];
+  assert.deepEqual(castOf(preset, planes), cast);
+  assert.equal(angleOf(preset, cast), key);
+  assert.equal(angle.make({...cast, other: 7})[0].target, 7);
+  const moved = dragCamera(preset, 80, 5, 960);
+  if (key === 'formation') assert.ok(moved.orbit < preset.orbit && moved.height > preset.height);
+  else assert.ok(turnable(preset) && moved.turn > 0);
+}
 // A camera ship watching one aircraft circles that aircraft's own line of flight, like the camera on your tail.
 const close = ANGLES.find(a => a.key === 'closeThem').make(cast)[0];
 assert.deepEqual([close.kind, close.watch, close.hero, close.target], ['escort', 'hero', 10, 19]);
@@ -157,7 +168,8 @@ assert.deepEqual([momentSentence(film[8]), momentSentence(film[11])], [['Hawk sh
 const noon = new Date(2026, 10, 19, 12).getTime(), day = (y, m, d, h = 9) => new Date(y, m, d, h).getTime() / 1000;
 assert.match(dayOf(day(2026, 10, 19), noon), /^Today, /);
 assert.match(dayOf(day(2026, 10, 18, 23), noon), /^Yesterday, /);
-assert.deepEqual([dayOf(day(2026, 10, 16), noon), dayOf(day(2026, 10, 12), noon)], ['Monday', 'November 12, 2026']);
+assert.match(dayOf(day(2026, 10, 16), noon), /^Monday, \d/);  // with the time it was saved: when it was flown
+assert.match(dayOf(day(2026, 10, 12), noon), /^November 12, 2026, \d/);
 // A kill as one shot: the observer on both, from where the kill sequence begins to where it ends.
 const parts = killSequence({length:400}, [], film[8], film), whole = killShot({length:400}, [], film[8], film);
 assert.deepEqual([whole.kind, whole.hero, whole.target, whole.start, whole.end], ['escort', 19, 10, parts[0].start, parts.at(-1).end]);
@@ -169,3 +181,17 @@ console.log('OK: moment search, fights, film times, shot creation and angle pres
 await import("./assembly.test.mjs");
 await import("./cost.test.mjs");
 await import("./keyframes.test.mjs");
+// A tripod whose stretch changes keeps the stretch it was placed over, once, and a drag on it keeps that too.
+const tripodShot = {id: 't', start: 8, end: 14, zoom: 'hold', path: 'own', keys: [{t: 8.3, orbit: 90, distance: 400, height: 30, fov: 14}]};
+const cut = anchored(tripodShot, {...tripodShot, start: 11});
+assert.deepEqual(cut.keys[0].span, [8, 14]);
+assert.deepEqual(anchored(cut, {...cut, end: 13}).keys[0].span, [8, 14]);
+assert.equal(anchored(tripodShot, {...tripodShot, keys: [...tripodShot.keys, {t: 12}]}).keys.length, 2);  // two keyframes: a moving camera
+assert.equal(anchored(tripodShot, {...tripodShot, orbit: 10}).keys[0].span, undefined);  // the same stretch: nothing to keep
+assert.deepEqual(reframe(cut, 12, {...cut, orbit: 100}).keys[0].span, [8, 14]);
+const twoPoints = {...tripodShot, keys: [...tripodShot.keys, {t: 12, orbit: 0, distance: 900, height: 30, fov: 14}]};
+assert.deepEqual(anchored(twoPoints, {...twoPoints, start: 11}).keys.map(k => k.span), [[8, 14], [8, 14]]);  // a path: every point
+const later = anchored(cut, {...cut, keys: [...cut.keys, {t: 13}], end: 13.5});
+assert.deepEqual(later.keys.map(k => k.span), [[8, 14], [11, 14]]);  // a point added since keeps the stretch it was placed on
+console.log('OK: a trimmed tripod or path keeps the stretch it was placed over');
+

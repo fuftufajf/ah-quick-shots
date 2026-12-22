@@ -22,7 +22,8 @@ import finishing
 import flight_data
 import overlay
 import trails
-from shot_plan import _glide, _last_seen, _seat, _steady, camera_pose, framed, compile_shot, escort_poses, filmer_path, ground_moments, nearby, passes, probe_cameras, validate_plan, validate_shot
+from shot_plan import (_glide, _last_seen, _seat, _steady, camera_pose, framed, compile_shot, escort_poses, filmer_path, ground_moments, landing, nearby,
+                       passes, probe_cameras, ray, ray_eyes, stamp, validate_plan, validate_shot, EASES)
 from viewer_socket import Viewer, film_rows, plane_rows
 
 SHOT = {"id": "one", "name": "Pair", "start": 1, "end": 3, "kind": "pair",
@@ -236,6 +237,124 @@ class DeskTests(unittest.TestCase):
         while self.desk.snapshot()["job"]["running"] and time.monotonic()<deadline:
             time.sleep(.01)
         self.assertIsNone(self.desk.snapshot()["job"]["error"])
+
+    def test_a_click_on_the_ground_in_a_still_puts_a_tripod_there(self):
+        # The way through a point of the picture: the middle along the camera, the right edge to its right, the top
+        # up. A camera rolled 0.3 rad shows at (0.3074, -0.1088) what one not rolled shows at (0.2755, -0.2653), both
+        # as the viewer's own `project` put an aircraft (22 Nov 2026).
+        level = [0, 0, 0, 0, 0, 0, math.radians(90)]
+        self.assertEqual([round(v, 6) + 0 for v in ray(level, 2, .5, .5)], [0, 0, 1])
+        self.assertEqual([round(v, 6) + 0 for v in ray(level, 2, 1, .5)], [round(math.sqrt(.5), 6), 0, round(math.sqrt(.5), 6)])
+        self.assertGreater(ray(level, 2, .5, 0)[1], 0)
+        turned, screen = [0, 0, 0, 1.1, -.2, 0, 1.0], lambda x, y: ((x + 1) / 2, (1 - y) / 2)
+        self.assertLess(math.dist(ray(turned, 16 / 9, *screen(.2755, -.2653)), ray([*turned[:5], .3, 1.0], 16 / 9, *screen(.3074, -.1088))), 3e-4)
+        self.assertIsNone(landing(ray_eyes((0, 0, 0), (0, 1, 0)), {}))  # straight up: the sky
+        # The viewer drew the still from 300 ft up, looking 0.3 rad down along +z, over flat ground 100 ft up.
+        self.desk.media_root.mkdir(parents=True, exist_ok=True)
+        (self.desk.media_root / "still.bmp").write_bytes(b"BM" + bytes(16) + struct.pack("<ii", 1600, -900) + bytes(8))
+        self.desk.data["preview"] = {"url": "/media/still.bmp", "kind": "image", "time": 10, "revision": 1, "film": PROJECT["film"]}
+        drawn = ["camera fixed 0 300 0 0 -0.3 0 fov 1.0 time 10.00 shot 8.00"]
+        def native(command, progress):
+            if command == "camera":
+                return drawn
+            if command.startswith("tracks "):  # the hero flying along +z 2,000 ft up, the other beside him
+                return [f"track {t / 50:.2f} {ident} {x} 2000 {300 * t / 50:.2f} 0 0 0" for t in range(390, 651) for ident, x in ((19, 0), (10, 300))]
+            if command.startswith("project "):
+                parts = command.split()
+                self.assertEqual((parts[1], parts[2], parts[-1]), ("10.000000", "10.100100", "check"))
+                eyes = [list(map(float, line.split()[1:4])) for line in Path(parts[4]).read_text().splitlines()]
+                Path(parts[5]).write_text("\n".join(f"ground 10.00 {i + 1} {alt - 100:.1f}" for i, (_x, alt, _z) in enumerate(eyes) if alt - 100 < 3))
+            return []
+        self.desk.viewer.command = native
+        self.run_action({"action": "stand", "shot": {**SHOT, "start": 8, "end": 12}, "x": .5, "y": .5})
+        stood = self.desk.snapshot()["stand"]
+        self.assertEqual({k: stood["shot"][k] for k in ("kind", "watch", "path", "zoom", "hero", "target")},
+                         {"kind": "escort", "watch": "hero", "path": "own", "zoom": "hold", "hero": 19, "target": 10})
+        self.assertEqual(stood["shot"]["keys"][0]["t"], 10)
+        # It stands 6 ft over where the middle of the picture meets the ground, all through the shot.
+        tracks = self.desk._tracks(8, 12)
+        places = {tuple(round(v, 1) for v in pose[:3]) for pose in escort_poses(stood["shot"], _steady(stood["shot"], tracks))}
+        self.assertEqual(len(places), 1)
+        self.assertLess(math.dist(next(iter(places)), (0, 106, 200 / math.tan(.3))), 3)
+        self.assertAlmostEqual(stood["away"], math.hypot(200, 200 / math.tan(.3)), delta=3)
+        # Clicked in the sky, or on a picture from the pilot's seat, nothing moves and the page is told why.
+        for x, y, camera, said in ((.5, 0, drawn, "not the ground"), (.5, .5, ["camera recorded time 10.00"], "stands in the world")):
+            drawn = camera
+            self.desk.start({"action": "stand", "shot": {**SHOT, "start": 8, "end": 12}, "x": x, "y": y, "expected_revision": 1})
+            while self.desk.snapshot()["job"]["running"]:
+                time.sleep(.01)
+            self.assertIn(said, self.desk.snapshot()["job"]["error"])
+        self.assertEqual(self.desk.snapshot()["stand"]["stamp"], stood["stamp"])
+
+    def test_a_second_click_makes_the_tripod_a_path_that_goes_as_its_ease_says(self):
+        # A quarter of the way from 0 to 10 in time: both ends gentle, a gentle start, a gentle stop, an even speed.
+        self.assertEqual([round(_glide([0, 2], [0, 10], .5, ease), 5) for ease in EASES], [1.5625, 1.09375, 2.96875, 2.5])
+        self.assertEqual(round(_glide([0, 2, 4], [0, 10, 0], 3, "linear"), 5), 5)
+        # The still of the click test: 300 ft up over flat ground 100 ft up; a first click at 10 s, a second at 11.5 s.
+        self.desk.media_root.mkdir(parents=True, exist_ok=True)
+        (self.desk.media_root / "still.bmp").write_bytes(b"BM" + bytes(16) + struct.pack("<ii", 1600, -900) + bytes(8))
+        self.desk.data["preview"] = {"url": "/media/still.bmp", "kind": "image", "time": 10, "revision": 1, "film": PROJECT["film"]}
+        def native(command, progress):
+            if command == "camera":
+                return ["camera fixed 0 300 0 0 -0.3 0 fov 1.0 time 10.00 shot 8.00"]
+            if command.startswith("tracks "):
+                return [f"track {t / 50:.2f} {ident} {x} 2000 {300 * t / 50:.2f} 0 0 0" for t in range(390, 651) for ident, x in ((19, 0), (10, 300))]
+            if command.startswith("project "):
+                parts = command.split()
+                eyes = [list(map(float, line.split()[1:4])) for line in Path(parts[4]).read_text().splitlines()]
+                Path(parts[5]).write_text("\n".join(f"ground 10.00 {i + 1} {alt - 100:.1f}" for i, (_x, alt, _z) in enumerate(eyes) if alt - 100 < 3))
+            return []
+        self.desk.viewer.command = native
+        clicked = []
+        shot = {**SHOT, "start": 8, "end": 12}
+        for now, x in ((10, .5), (11.5, .2)):
+            self.desk.data["now"] = now
+            self.run_action({"action": "stand", "shot": shot, "x": x, "y": .5})
+            shot = self.desk.snapshot()["stand"]["shot"]
+            clicked.append(self.desk.snapshot()["stand"]["away"])
+        self.assertEqual([key["t"] for key in shot["keys"]], [10, 11.5])
+        tracks = self.desk._tracks(8, 12)
+        times = sorted(tracks)
+        at = lambda t: min(range(len(times)), key=lambda i: abs(times[i] - t))
+        for ease in EASES:
+            poses = escort_poses(validate_shot({**shot, "ease": ease}, 20), _steady(shot, tracks))
+            a, b, half = (poses[at(t)][:3] for t in (10, 11.5, 10.8))
+            # It stands at each point when there, 6 ft over the ground where each click landed, on the line between.
+            self.assertEqual([round(a[1]), round(b[1])], [106, 106])
+            self.assertLess(abs(math.dist((0, 300, 0), a) - clicked[0]), 8)
+            off = math.dist(a, half) + math.dist(half, b) - math.dist(a, b)
+            self.assertLess(off, .01)
+            share = math.dist(a, half) / math.dist(a, b)
+            self.assertAlmostEqual(share, _glide([10, 11.5], [0, 1], times[at(10.8)], ease), places=3)
+        self.assertNotIn("ease", validate_shot({**shot, "ease": "both"}, 20))
+        with self.assertRaises(ValueError):
+            validate_shot({**shot, "ease": "bounce"}, 20)
+
+    def test_a_tripod_trimmed_to_a_later_stretch_stands_where_it_stood(self):
+        # The hero turning, so his averaged path, and the tripod's place with it, depends on where a stretch ends.
+        def native(command, progress):
+            if command.startswith("tracks "):
+                return [f"track {t / 50:.2f} {ident} {2000 * math.cos(t / 50 * .3) + x:.2f} 2000 {2000 * math.sin(t / 50 * .3):.2f} 0 0 0"
+                        for t in range(390, 901) for ident, x in ((19, 0), (10, 300))]
+            return []
+        self.desk.viewer.command = native
+        self.desk.data["job"] = {"running": False, "message": "", "share": None, "clock": time.monotonic()}  # what reading reports to
+        place = lambda shot: tuple(round(float(v), 3) for v in self.desk._camera(validate_shot(shot, 20))[0].split()[4:7])
+        stood = {**SHOT, "kind": "escort", "watch": "hero", "path": "own", "zoom": "hold", "start": 8, "end": 14,
+                 "keys": [{"t": 8.3, "orbit": 90, "distance": 400, "height": 30, "fov": 14, "watch": "hero"}]}
+        later = {**stood, "id": "copy", "start": 11, "end": 14}
+        # A copy cut to a stretch after its keyframe: with the stretch it was placed over it stands where it stood.
+        self.assertEqual(place({**later, "keys": [{**stood["keys"][0], "span": [8, 14]}]}), place(stood))
+        # Without it, as before: the keyframe went with what was trimmed off, and the camera flies with the hero.
+        self.assertNotIn("keys", validate_shot(later, 20))
+        with self.assertRaises(ValueError):  # a stretch that does not hold its keyframe
+            validate_shot({**later, "keys": [{**stood["keys"][0], "span": [11, 14]}]}, 20)
+        # A path of two points cut to a later part flies the same line, at the same pace, as the whole one.
+        path = {**stood, "ease": "linear", "keys": [stood["keys"][0], {**stood["keys"][0], "t": 12.5, "orbit": -60, "distance": 900}]}
+        cut = {**path, "id": "copy", "start": 11, "end": 14, "keys": [{**key, "span": [8, 14]} for key in path["keys"]]}
+        line = lambda shot, t: next(row for row in self.desk._camera(validate_shot(shot, 20)) if row.split()[1] == stamp(t)).split()[4:7]
+        for t in (11, 12, 12.5):
+            self.assertEqual(line(cut, t), line(path, t))
 
     def test_angles_are_rated_over_the_whole_shot(self):
         commands = []
@@ -622,6 +741,20 @@ class DeskTests(unittest.TestCase):
         probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,r_frame_rate,nb_frames",
                                 "-of", "csv=p=0", str(target)], capture_output=True, text=True).stdout.split()
         self.assertEqual(probe[0], "video,30/1,45")
+        # At 60 fps a frame shows 1/30 s too: one white moment among black ones (the first pass's 61st frame) is in two
+        # frames, a sixteenth as bright, where a frame's own 1/60 s put it in one at an eighth.
+        parts = [Path(self.temp.name) / f"flash{n}.mp4" for n in range(4)]
+        for n, part in enumerate(parts):
+            flash = ",drawbox=c=white:t=fill:enable='eq(n,60)'" if n == 0 else ""
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=black:s=160x90:r=120:d=1{flash}",
+                            "-c:v", "libx264", "-qp", "0", str(part)], check=True)
+        finishing.blend(parts, target, 60)
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(target), "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True).stdout
+        size = 160 * 90
+        lit = [round(sum(raw[i:i + size]) / size) for i in range(0, len(raw), size)]
+        self.assertEqual(len(lit), 60)
+        self.assertEqual([i for i, v in enumerate(lit) if v > 4], [30, 31])
+        self.assertTrue(all(abs(lit[i] - 255 / 16) < 3 for i in (30, 31)), lit[29:33])
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
     def test_haze_lies_along_the_horizon_and_not_on_an_aircraft_in_the_sky(self):
@@ -1252,6 +1385,45 @@ class DeskTests(unittest.TestCase):
         lines = ["track 1 88 0 100 0 0 0 0", "track 1 7 50 100 0 0 0 0", "view 1 internal 1 103 0 0 0 0 rel 0 0 0 0 0 0",
                  "track 2 88 9 100 0 0 0 0", "track 2 7 2 100 0 0 0 0", "view 2 external rel 0 0 0 0 0 0"]
         self.assertEqual(filmer_path(lines), [(1.0, 88, 0.0, 100.0, 0.0), (2.0, 88, 9.0, 100.0, 0.0)])
+
+    def test_opponent_cameras_use_the_selected_aircraft_without_swapping_the_lead(self):
+        for kind, view in (("opponentWing", "mount 10 20 4 -6 1.3200 -0.24"),
+                           ("opponentTail", "mount 10 0 1 -29 0.0000 -0.17"),
+                           ("formation", "follow 10 63.093 14 -90.107 0 0")):
+            raw = {**SHOT, "kind": kind, "orbit": 35, "distance": 110, "height": 14}
+            shot = validate_shot(raw, 20)
+            line = compile_shot(shot, {})[0]
+            self.assertTrue(line.startswith("cam 1 2 " + view + " "))
+            self.assertEqual(director_core.held([line]), {10})
+            self.assertEqual(probe_cameras(shot, {}), [(None, line[8:].removesuffix(" outside"))])
+            self.assertTrue(line.endswith(" at 10" if kind == "formation" else " outside"))
+            with self.assertRaises(ValueError):
+                validate_shot({**raw, "target": None}, 20)
+            with self.assertRaises(ValueError):
+                validate_shot({**raw, "target": 19}, 20)
+        left = validate_shot({**SHOT, "kind": "opponentWing", "side": "left"}, 20)
+        self.assertIn("mount 10 -20 4 -6 -1.3200", compile_shot(left, {})[0])
+
+    def test_close_on_opponent_starts_behind_the_tail_even_at_rest(self):
+        # I-16 at 411.6 s. The first movement used to throw the camera 204 ft in a tenth of a second.
+        shot = validate_shot({**SHOT, "kind": "escort", "watch": "hero", "hero": 7, "target": 22,
+                              "orbit": 35, "distance": 110, "height": 14}, 20)
+        tracks = {1 + i / 10: {7: (x, 253, x, -math.pi / 4, .26, 0), 22: (0, 4000, 0, 0, 0, 0)}
+                  for i, x in enumerate([0, 0, 0, .1, 0, .1] + [round(.05 * i * i, 1) for i in range(15)])}
+        poses = escort_poses(shot, tracks)
+        self.assertAlmostEqual(poses[0][0], 110 * math.sin(math.radians(190)))
+        self.assertLess(max(math.dist(a[:3], b[:3]) for a, b in zip(poses, poses[1:])), 3)
+        # Reversing at 19 ft/s, the nose passes through north. The camera must not switch sides.
+        for t in tracks:
+            tracks[t][7] = (0, 253, -19 * t, (t - 2) * .01, 0, 0)
+        reverse = escort_poses(shot, tracks)
+        self.assertLess(max(math.dist(a[:3], b[:3]) for a, b in zip(reverse, reverse[1:])), 3)
+        # When the course is reliable it wins even when the nose points elsewhere.
+        for t in tracks:
+            tracks[t][7] = (100 * t, 253, 0, 0, 0, 0)
+        fast = escort_poses({**shot, "orbit": 0}, tracks)
+        self.assertAlmostEqual(fast[10][0], 200 - 110)
+        self.assertAlmostEqual(fast[10][2], 0)
 
     def test_a_camera_ship_can_swing_round_its_hero_and_close_in(self):
         tracks = {t: {19: (0, 100, 50 * t, 0, 0, 0)} for t in range(5)}
@@ -1943,6 +2115,27 @@ class DeskTests(unittest.TestCase):
         self.assertEqual([row["name"] for row in film_rows(lines, dates.__getitem__)], ["new one.ahf", "old.ahf"])
         self.assertEqual([row["path"] for row in film_rows(lines)], ["films/old.ahf", "films/new one.ahf"])
 
+    def test_protocol_13_greeting_does_not_spill_into_the_first_reply(self):
+        viewer = Viewer()
+        client, peer = socket.socketpair()
+        with peer, patch("socket.create_connection", return_value=client):
+            self.addCleanup(viewer.close)
+            peer.sendall(b"ahfilmclaude 13 port 48221\r\nsend help for instructions\r\n"
+                         b"This is the Aces High Film Viewer. Its help also covers the other tools.\r\n.end\r\n"
+                         b"folder D:/films\r\n0 films\r\n.end\r\n")
+            self.assertEqual(viewer.connect(self.fail), "ahfilmclaude 13 port 48221")
+            self.assertEqual(viewer.command("films"), ["folder D:/films", "0 films"])
+
+    def test_308_terrain_prompts_can_precede_success_or_a_failed_download(self):
+        prompts = ["waiting for the user: Download the new terrain?", "waiting for the user: Download terrain set 04?"]
+        opened = "opened films/test.ahf length 20.0 s in 2.5 s"
+        with patch.object(self.desk, "command", return_value=prompts + [opened]):
+            self.assertEqual(self.desk._open_in_viewer("films/test.ahf"), 20)
+        failure = "waiting for the user: The download of the terrain set 04 stopped part way."
+        for reply in ([], prompts, prompts + [failure, opened], prompts + [opened + " (terrain test: no ground)"]):
+            with patch.object(self.desk, "command", return_value=reply), self.assertRaisesRegex(ValueError, "terrain"):
+                self.desk._open_in_viewer("films/test.ahf")
+
     def test_socket_waiting_message_keeps_reading_until_end(self):
         viewer = Viewer()
         client, peer = socket.socketpair()
@@ -1951,6 +2144,10 @@ class DeskTests(unittest.TestCase):
         progress = []
         self.assertEqual(viewer.command("open films/a.ahf", progress.append)[-1], "opened film")
         self.assertIn("terrain?", progress[0])
+        self.assertEqual(client.gettimeout(), 1800)
+        peer.sendall(b"time 1.0\n.end\n")
+        self.assertEqual(viewer.command("time"), ["time 1.0"])
+        self.assertEqual(client.gettimeout(), viewer.patience)
         viewer.close(); peer.close()
 
     def test_http_stays_responsive_during_seek_and_has_local_security_gate(self):

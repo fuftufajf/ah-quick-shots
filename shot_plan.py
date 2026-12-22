@@ -6,23 +6,26 @@ import uuid
 from trails import SECONDS, STYLE, colour
 from viewer_socket import number, safe_text
 
-# Cameras on the lead aircraft, from the viewer's `help director` table: right, up, ahead (feet from the
+# Airframe cameras, including the two opponent views measured on the I-16. Right, up, ahead (feet from the
 # pilot's eye), yaw, pitch (radians), for the right-hand side.
 MOUNTS = {"nose": (0, 3.2, 16, math.pi, -.09), "shoulder": (1.4, 3.6, -2.5, 0, -.07),
-          "belly": (0, -4.5, -6, 0, .09), "gear": (9, -6, -6, .7, .14)}
-# pair, follow, fixed, ambush and escort stand anywhere around an aircraft: `orbit` degrees round it, `distance`
+          "belly": (0, -4.5, -6, 0, .09), "gear": (9, -6, -6, .7, .14),
+          "opponentWing": (20, 4, -6, 1.32, -.24), "opponentTail": (0, 1, -29, 0, -.17)}
+OPPONENT = ("opponentWing", "opponentTail", "formation")
+# pair, follow, formation, fixed, ambush and escort use `orbit` degrees round the aircraft, `distance`
 # and `height` feet. fixed stands still by the hero's path; ambush stands still by the target's, watching the
 # target; escort is a camera ship flying its own line beside the two of them.
-KINDS = ("pair", "follow", "fixed", "ambush", "escort", "wing", "cockpit", "weapon", "recorded", "airframe", *MOUNTS)
+KINDS = ("pair", "formation", "follow", "fixed", "ambush", "escort", "wing", "cockpit", "weapon", "recorded", "airframe", *MOUNTS)
 WATCH = ("both", "hero", "target")  # whom a camera ship keeps in its picture
 # Where a shot saved before `orbit` existed stood. `side` now only picks the wing, shoulder or gear leg.
 SIDES = {"right": 90, "left": -90, "rear": 0, "front": 180, "top": 0}
-# The camera travels with the lead aircraft (or is the pilot's own view): no tracks needed.
-RIDES = ("follow", "wing", "cockpit", "weapon", "recorded", "airframe", *MOUNTS)
+# Cameras carried by either aircraft, including the pilot view. No tracks needed.
+RIDES = ("formation", "follow", "wing", "cockpit", "weapon", "recorded", "airframe", *MOUNTS)
 # Where the free camera on the airframe sits (`airframe`): feet to the right, up and ahead of the pilot's eye.
 PLACE = (("right", -150, 150), ("up", -60, 60), ("ahead", -150, 150))
-# What a keyframe of the observer holds, with the limits each has on a shot: where the ship sits and its lens.
-KEYED = (("orbit", -180, 180), ("distance", 20, 10000), ("height", -2000, 5000), ("fov", 6, 140))
+# What a keyframe of the observer holds, with the limits each has on a shot: where the ship sits and its lens. A
+# tripod put on the ground by a click (`tripod`) can stand miles off and far below an aircraft high up.
+KEYED = (("orbit", -180, 180), ("distance", 20, 60000), ("height", -45000, 45000), ("fov", 6, 140))
 
 
 def validate_shot(raw, length):
@@ -36,7 +39,7 @@ def validate_shot(raw, length):
             "kind": kind, "side": side if side in ("left", "right") else "right"}
     orbit = (-25 if side == "left" else 25) if kind == "pair" else SIDES[side]
     for key, default, low, high in [("start", 0, 0, length), ("end", 6, 0, length), ("orbit", orbit, -180, 180),
-                                   ("distance", 280, 20, 10000), ("height", 60, -2000, 5000),
+                                   ("distance", 280, 20, 60000), ("height", 60, -45000, 45000),
                                    ("fov", 60, 6, 140), ("roll", 0, -180, 180)]:
         shot[key] = number(raw.get(key, default), low, high, key)
     if shot["end"] - shot["start"] < .1 or shot["end"] - shot["start"] > 120:
@@ -55,7 +58,7 @@ def validate_shot(raw, length):
     shot["watch"] = raw.get("watch", "both")
     if shot["watch"] not in WATCH:
         raise ValueError("A camera ship watches both aircraft, its hero or its target")
-    two = shot["kind"] in ("pair", "ambush") or (shot["kind"] == "escort" and shot["watch"] != "hero")
+    two = shot["kind"] in ("pair", "ambush", *OPPONENT) or (shot["kind"] == "escort" and shot["watch"] != "hero")
     if shot["hero"] is None or shot["target"] == shot["hero"] or (two and shot["target"] is None):
         raise ValueError("Choose the lead aircraft and, for a shot of two, a different second aircraft")
     if kind == "escort":
@@ -69,10 +72,16 @@ def validate_shot(raw, length):
         if not isinstance(keys, list) or len(keys) > 40 or not all(isinstance(key, dict) for key in keys):
             raise ValueError("A shot holds up to 40 keyframes")
         kept = {}
+        # A keyframe of a path of its own (a tripod's too) keeps the stretch it was placed over, `span`, once the
+        # shot's stretch changes: it stays where that put it, in the shot or not (Desk._anchored).
+        own = raw.get("path") == "own"
         for key in keys:
             t = round(number(key.get("t"), 0, length, "keyframe time"), 2)
-            if shot["start"] - .001 <= t <= shot["end"] + .001:  # one outside the shot went with what was trimmed off
+            span = _span(key.get("span"), t, length) if own and key.get("span") is not None else None
+            if shot["start"] - .001 <= t <= shot["end"] + .001 or span:  # else it went with what was trimmed off
                 kept[t] = {"t": t, **{name: number(key.get(name), low, high, name) for name, low, high in KEYED}}
+                if span:
+                    kept[t]["span"] = span
                 if key.get("watch") is not None:
                     if key["watch"] not in WATCH or (key["watch"] != "hero" and shot["target"] is None):
                         raise ValueError("A keyframe watches both aircraft, the hero or the target, and only an aircraft the shot has")
@@ -81,6 +90,10 @@ def validate_shot(raw, length):
             shot["keys"] = [kept[t] for t in sorted(kept)]
             if raw.get("path") == "own":
                 shot["path"] = "own"
+                if raw.get("ease", "both") not in EASES:
+                    raise ValueError("A path goes smoothly, at an even speed, or easing in or out")
+                if raw.get("ease", "both") != "both":
+                    shot["ease"] = raw["ease"]
         if raw.get("ride") is True:  # where it watches the hero alone, it is a camera on the hero's airframe (compile_shot)
             shot["ride"] = True
         if raw.get("zoom") == "hold":  # the lens follows the aircraft it watches alone, to keep it the size it was framed
@@ -92,6 +105,17 @@ def validate_shot(raw, length):
         if raw.get(key) is not None:
             shot[key] = round(number(raw[key], 0, 1e10, key))
     return shot
+
+
+def _span(raw, t, length):
+    """The stretch a tripod's keyframe was placed over: two times of the film, at least a tenth of a second and at
+    most 120 s apart, round the keyframe's own."""
+    if not isinstance(raw, list) or len(raw) != 2:
+        raise ValueError("A tripod's stretch is two times")
+    start, end = (round(number(v, 0, length, "tripod's stretch"), 2) for v in raw)
+    if not .1 <= end - start <= 120 or not start - .001 <= t <= end + .001:
+        raise ValueError("A tripod's stretch must hold its keyframe and last 0.1 to 120 seconds")
+    return [start, end]
 
 
 def validate_effects(raw):
@@ -113,18 +137,35 @@ def validate_effects(raw):
     return effects
 
 
-def _glide(times, values, t):
+# How a camera of its own path travels between its points: starting and stopping gently (both), starting gently and
+# arriving at speed (in), setting off at speed and stopping gently (out), or at an even speed from point to point.
+EASES = ("both", "in", "out", "linear")
+
+
+def _glide(times, values, t, ease="both"):
     """A value through keyframes at t: held before the first and after the last; between them on a cubic that
     passes each at the pace of its neighbours and is flat at the two ends, so a move starts and stops gently and
-    does not halt at the keyframes on the way."""
+    does not halt at the keyframes on the way. `ease` (EASES) says which ends are flat: at the other the move keeps
+    the pace of its first or last stretch; linear goes straight from one value to the next."""
     if t <= times[0] or len(times) == 1:
         return values[0]
     if t >= times[-1]:
         return values[-1]
-    i = max(k for k in range(len(times) - 1) if times[k] <= t)
-    pace = [0.0 if k in (0, len(times) - 1) else (values[k + 1] - values[k - 1]) / (times[k + 1] - times[k - 1]) for k in (i, i + 1)]
+    i, last = max(k for k in range(len(times) - 1) if times[k] <= t), len(times) - 1
     h = times[i + 1] - times[i]
     s = (t - times[i]) / h
+    if ease == "linear":
+        return values[i] + (values[i + 1] - values[i]) * s
+
+    def slope(k):
+        if 0 < k < last:
+            return (values[k + 1] - values[k - 1]) / (times[k + 1] - times[k - 1])
+        if ease == "both" or ease == ("in" if k == 0 else "out"):
+            return 0.0
+        j = 0 if k == 0 else last - 1
+        return (values[j + 1] - values[j]) / (times[j + 1] - times[j])
+
+    pace = [slope(i), slope(i + 1)]
     return ((2 * s**3 - 3 * s**2 + 1) * values[i] + (s**3 - 2 * s**2 + s) * h * pace[0]
             + (-2 * s**3 + 3 * s**2) * values[i + 1] + (s**3 - s**2) * h * pace[1])
 
@@ -410,12 +451,24 @@ def escort_poses(shot, tracks, step=None, seen=None):
     # the hero's own line of flight, `pair` off the line through both.
     solo = pair = None
     if any(hero for _both, hero, _target in mix):
-        heading = _smooth([(lead[min(last, i + 1)][0] - lead[max(0, i - 1)][0], lead[min(last, i + 1)][2] - lead[max(0, i - 1)][2])
-                           for i in range(len(times))], reach)
-        behind, sweep, solo = 0, math.radians(shot.get("sweep", 0)), []
-        for i, move in enumerate(heading):
-            if math.hypot(*move) > 1e-6:  # standing still, it keeps the heading it had
-                behind = math.atan2(-move[0], -move[1])
+        # Average elapsed time along with displacement. The first and last samples span just one step.
+        motion = []
+        for i in range(len(times)):
+            a, b = max(0, i - 1), min(last, i + 1)
+            motion.append((lead[b][0] - lead[a][0], lead[b][2] - lead[a][2], (b - a) * per))
+        sweep, solo, drift = math.radians(shot.get("sweep", 0)), [], 0.0
+        for i, (dx, dz, elapsed) in enumerate(_smooth(motion, reach)):
+            # Tracks round positions to tenths of a foot. At rest or taxi speed, use the tail bearing
+            # from the aircraft's yaw. Blend into the course between roughly 8 and 30 ft/s.
+            speed = math.hypot(dx, dz) / elapsed if elapsed > 0 else 0
+            course = math.atan2(-dx, -dz)
+            if speed >= 30:
+                behind, drift = course, 0.0
+            else:
+                tail = math.pi - tracks[times[i]][shot["hero"]][3]
+                # Unwrap the difference while blending, even if a vehicle reverses across 180 degrees.
+                drift = drift + math.remainder(course - tail - drift, math.tau) if speed > 8 else 0.0
+                behind = tail + _ease(max(0, (speed - 8) / 22)) * drift
             solo.append((behind - turns[i] - sweep * (i / last if last else 0), 0))
     if not alone:
         # Where the line from the other aircraft through the hero points, turning the short way round from one
@@ -453,10 +506,12 @@ def escort_poses(shot, tracks, step=None, seen=None):
         flat = math.sqrt(distance ** 2 - up ** 2)
         places.append((path[i][0] + math.sin(bearing) * flat, path[i][1] + up + frames[i]["height"], path[i][2] + math.cos(bearing) * flat))
     if shot.get("path") == "own":
-        # Its own path: each keyframe pins the ship to the sky where it then sat, and it flies a smooth line through
-        # those places, standing at the first before it and at the last after. The aircraft come by, pass and leave.
-        pins = [(key["t"], places[min(range(len(when)), key=lambda i: abs(when[i] - key["t"]))]) for key in shot["keys"]]
-        places = [tuple(_glide([t for t, _place in pins], [place[axis] for _t, place in pins], t) for axis in range(3)) for t in when]
+        # Its own path: each keyframe pins the ship to the sky where it then sat, and it flies a line through those
+        # places as `ease` says, standing at the first before it and at the last after. The aircraft come by, pass
+        # and leave. A keyframe placed over another stretch is pinned there (`pins`, from Desk._anchored).
+        pins = shot.get("pins") or [(key["t"], places[min(range(len(when)), key=lambda i: abs(when[i] - key["t"]))]) for key in shot["keys"]]
+        places = [tuple(_glide([t for t, _place in pins], [place[axis] for _t, place in pins], t, shot.get("ease", "both"))
+                        for axis in range(3)) for t in when]
     fovs = [math.radians(frame["fov"]) for frame in frames]
     if shot.get("zoom") == "hold":
         # The lens keeps the aircraft it watches alone as big as the framed lens shows one from the framed distance:
@@ -518,6 +573,81 @@ def _held(follow):
     return "" if follow is None else f" at {follow}"
 
 
+STAND = 6  # feet: a tripod put on the ground by a click has its eye this far above it
+
+
+def ray(pose, aspect, x, y):
+    """The way from a camera [x, alt, z, yaw, pitch, roll, fov] through a point of its picture (x, y from 0 to 1
+    from the top left; the picture `aspect` wide to its height), as a unit vector. The viewer's axes: yaw 0 looks
+    toward +z and +pi/2 toward -x, pitch up is positive, fov is the width of view, and a roll turns the picture
+    (checked against `project` on a live viewer, 22 Nov 2026: a point within 0.0001 of the picture)."""
+    yaw, pitch, roll, fov = pose[3:7]
+    look = (-math.sin(yaw) * math.cos(pitch), math.sin(pitch), math.cos(yaw) * math.cos(pitch))
+    side = (math.cos(yaw), 0.0, math.sin(yaw))
+    up = (look[1] * side[2] - look[2] * side[1], look[2] * side[0] - look[0] * side[2], look[0] * side[1] - look[1] * side[0])
+    c, s, span = math.cos(roll), math.sin(roll), math.tan(fov / 2)
+    across, rise = (2 * x - 1) * span, (1 - 2 * y) * span / aspect
+    way = [look[k] + across * (c * side[k] - s * up[k]) + rise * (s * side[k] + c * up[k]) for k in range(3)]
+    size = math.hypot(*way)
+    return tuple(w / size for w in way)
+
+
+def ray_eyes(origin, way, near=3.0, far=60000.0, ratio=1.0025):
+    """Eyes along a ray to ask the viewer about, each a quarter of a percent further out: 2.5 ft apart at 1,000 ft."""
+    count = int(math.log(far / near) / math.log(ratio)) + 1
+    return [tuple(o + w * near * ratio ** i for o, w in zip(origin, way)) for i in range(count)]
+
+
+def landing(eyes, ground):
+    """Where a ray of `eyes` meets the ground: on it, straight above the first eye under it. `ground` is what
+    `project ... check` tells, {eye index: feet above the ground} for eyes under it or within 3 ft of it. None when
+    none is under it (the sky, or further than the last eye) or the camera itself is."""
+    under = [i for i, feet in ground.items() if feet < 0]
+    if not under or min(under) == 0:
+        return None
+    x, alt, z = eyes[min(under)]
+    return x, alt - ground[min(under)], z
+
+
+def escort_pins(shot, tracks):
+    """Where an observer of its own path is pinned at each keyframe: where it would sit then flying with its hero,
+    worked out over the shot's stretch as compile_shot has it fly."""
+    times = sorted(t for t in tracks if shot["start"] - .011 <= t <= shot["end"] + .011)
+    part = {t: tracks[t] for t in times}
+    places = [pose[:3] for pose in escort_poses({**shot, "path": None}, _steady(shot, part), seen=_last_seen(shot, part))]
+    return [(key["t"], places[min(range(len(times)), key=lambda i: abs(times[i] - key["t"]))]) for key in shot["keys"]]
+
+
+def tripod(shot, tracks, t, eye):
+    """`shot` as the Tripod camera standing at `eye` (x, alt, z) from moment t: the observer watching its hero alone
+    on a path of its own, pinned by one keyframe at t, its lens holding the hero the size the Tripod opens with
+    (14 degrees from 400 ft). Already a tripod or a path, with t away from its points, it gets a point there and
+    travels from one to the next, its lens holding the hero the size its nearest point does; at one of them, that
+    one moves. The keyframe's orbit, distance and height come from the observer's own sums: where it sits for orbit 0
+    at 100 and 200 ft gives the bearing orbit 0 means and, 100 ft back from the nearer, the hero's averaged path at t
+    (framed() holds a distance to 20 ft and more)."""
+    held = shot.get("kind") == "escort" and shot.get("path") == "own" and shot.get("zoom") == "hold" and bool(shot.get("keys"))
+    base = {key: value for key, value in shot.items() if key not in ("loose", "ride", "sweep", "closer", "keys")}
+    base.update(kind="escort", watch="hero", path="own", zoom="hold", roll=0)
+
+    def at(distance):
+        return escort_pins({**base, "keys": [{"t": t, "orbit": 0, "distance": distance, "height": 0, "fov": 14, "watch": "hero"}]}, tracks)[0][1]
+
+    near, far = at(100), at(200)
+    here = tuple(2 * a - b for a, b in zip(near, far))
+    behind = math.atan2(far[0] - near[0], far[2] - near[2])
+    across, along = eye[0] - here[0], eye[2] - here[2]
+    distance = max(20.0, math.hypot(across, along))
+    near = min(shot["keys"], key=lambda k: abs(k["t"] - t)) if held else {"fov": 14, "distance": 400}
+    size = math.tan(math.radians(near["fov"]) / 2) * near["distance"]  # how big the lens holds the hero
+    key = {"t": t, "orbit": round((math.degrees(behind - math.atan2(across, along)) + 180) % 360 - 180, 3),
+           "distance": round(distance, 2), "height": round(eye[1] - here[1], 2),
+           "fov": round(min(140.0, max(6.0, 2 * math.degrees(math.atan(size / distance)))), 2), "watch": "hero"}
+    keys = sorted([k for k in shot["keys"] if abs(k["t"] - t) > .25] if held else [], key=lambda k: k["t"])
+    keys = sorted(keys + [key], key=lambda k: k["t"])
+    return {**base, **({name: key[name] for name in ("orbit", "distance", "height", "fov")} if len(keys) == 1 else {}), "keys": keys}
+
+
 def _seat(pose, plane):
     """A camera's place in the world as a seat on an aircraft (x, alt, z, yaw, pitch, roll): feet to its right, up and
     ahead in the airframe's own axes, which is how the viewer's `mount` takes it. The axes as the viewer has them
@@ -550,6 +680,11 @@ def _mount(shot):
     turn, tilt = math.radians(shot.get("turn", 0)), math.radians(shot.get("tilt", 0))
     if shot["kind"] == "cockpit":
         return f"mount {shot['hero']} 0 0 0 {turn:g} {tilt:g} 0 {fov:.8f}"
+    if shot["kind"] == "formation":
+        # Native follow keeps the horizon level. The older "follow" shot below banks with the aircraft.
+        orbit, d = math.radians(shot["orbit"]), shot["distance"]
+        return (f"follow {shot['target']} {math.sin(orbit) * d:.3f} {shot['height']:g} {-math.cos(orbit) * d:.3f} "
+                f"0 0 {roll:.8f} {fov:.8f}{target}")
     if shot["kind"] == "follow":
         # Fastened to the airframe, so it stays behind (or beside) however the aircraft turns, loops or rolls.
         # Aimed a little above the aircraft: it sits low in the frame with the horizon over it.
@@ -564,7 +699,8 @@ def _mount(shot):
         return f"mount {shot['hero']} {24 * left} {shot['height']:g} -6 {turn:g} {tilt:g} {roll:.8f} {fov:.8f}{target}"
     right, up, ahead, yaw, pitch = MOUNTS[shot["kind"]]
     # Only over the shoulder does the camera turn to hold the other aircraft; the rest look at the airframe.
-    return (f"mount {shot['hero']} {right * left:g} {up:g} {ahead:g} {yaw * left + turn:.4f} {pitch + tilt:g} {roll:.8f} {fov:.8f}"
+    carrier = shot["target"] if shot["kind"] in OPPONENT else shot["hero"]
+    return (f"mount {carrier} {right * left:g} {up:g} {ahead:g} {yaw * left + turn:.4f} {pitch + tilt:g} {roll:.8f} {fov:.8f}"
             + (target if shot["kind"] == "shoulder" else ""))
 
 
@@ -609,7 +745,7 @@ def compile_shot(shot, tracks):
     if shot["kind"] == "weapon":
         # Rides the aircraft until its next bomb, rocket or torpedo leaves, then the weapon down to the blast.
         return [f"cam {stamp(start)} {duration:g} weapon {hero}"]
-    if shot["kind"] == "cockpit":
+    if shot["kind"] in ("cockpit", "formation"):
         return [f"cam {stamp(start)} {duration:g} {_mount(shot)}"]
     if shot["kind"] in RIDES:
         return [f"cam {stamp(start)} {duration:g} {_mount(shot)} outside"]

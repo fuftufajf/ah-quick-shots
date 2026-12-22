@@ -55,7 +55,8 @@ time, its kill message, Play went on after the kill). Before the clip is made
 the desk reads who was around: if the moment's aircraft never comes within
 3,000 ft while another passes within 1,500 ft, the nearer one is taken.
 Who was around is measured over the shot's own stretch, again whenever its ends
-have moved and rest: Opponent offers whoever comes within 3,000 ft there. The
+have moved and rest. The nearest eight are considered. Opponent shows those
+within 3,000 ft and More opponents lets you choose a more distant one. The
 observer and Rate cameras frame you and that one opponent only; a third
 aircraft is in the picture by chance. A shot that spans fights with two
 opponents is better made as two shots.
@@ -121,8 +122,9 @@ still to set the view on (drag, wheel, sliders); Play then renders the shot
 through it. A camera already played comes back from its file. Nothing is saved
 until Add to cut (or Update shot); the draft stands in for any saved shot it
 overlaps while you look. Opponent lists the aircraft that come within 3,000 ft
-of you in the shot, nearest first with their closest distance: one click makes
-another the opponent. A shot whose camera films you alone names no opponent;
+of you in the shot, nearest first. More opponents lists more distant aircraft
+from the same eight, so a wing, tail or Follow shot can reach them too.
+A shot whose camera films you alone names no opponent;
 the two-aircraft cameras then take whoever comes nearest.
 
 - You in front / Opponent in front — the camera stands on the line through both
@@ -258,12 +260,47 @@ the two-aircraft cameras then take whoever comes nearest.
   down to 6 degrees; further off than that reaches, the aircraft does grow
   small. A change (a drag, a slider) moves the tripod where it stands,
   wherever the playhead is; a second keyframe (K) makes it a moving camera
-  again. Checked on made-up tracks only, not yet on a real film.
+  again.
+  Tripod here, over the picture, puts it on the ground where you click, 6 ft
+  up. The viewer has no picking, so the desk asks it: `camera` tells the
+  camera that drew the still (turned as `at` turns it), and `project ...
+  check` tells which of about 4,000 eyes along the way through the clicked
+  point, each a quarter of a percent further out, are under the ground. The
+  first one under it, lifted onto the ground, is the spot, and the tripod's
+  keyframe is the orbit, distance and height that put the observer there,
+  worked out with the observer's own sums. Measured on a live viewer (22 Nov
+  2026): the desk's sums put an aircraft where `project` does to 0.0001 of
+  the picture, also on a rolled camera; five clicks 440 to 1,080 ft off each
+  landed on the ground within a foot, and a click on the sky landed nowhere;
+  a tripod put 3,100 ft off, 2,500 ft below a Me 163, followed it in a
+  render. The viewer's ground has no trees: a click on a wood stands the
+  tripod in the trees, looking into leaves (raise it with Height). A click
+  takes about 2 s on a film the viewer has no kept tracks of.
+  With the playhead away from its point, Tripod here adds a second point
+  (or K does, where the camera then is): a path of its own with the lens
+  holding, travelling in a straight line from point to point. Goes says how
+  (`ease`): Smooth starts and stops gently, Ease in starts gently and arrives
+  at speed, Ease out sets off at speed and stops gently, Linear keeps one
+  speed (shot_plan._glide: which ends of the cubic are flat, or straight).
+  Where a point stands is worked out from the hero's averaged path, whose
+  ends move with the shot's: so when a shot of its own path is trimmed, or
+  copied and cut to a later part, each keyframe keeps the stretch it was
+  placed over (`span`) and is pinned there, inside the shot or not. A copy
+  cut 3 s later stood 1,700 ft off before (on a turning flight in a test).
 - Close on you, Close on opponent — the same ship watching one aircraft alone
   from any side (front quarter first; drag the picture round it). The viewer
   holds that aircraft in the middle of the picture, so it can fill the frame
-  and show its detail. An opponent leaves the film at his kill message: after
+  and show its detail. When the aircraft stands still or taxis, the camera
+  takes its bearing from the fuselage. Between 8 and 30 ft/s it blends into
+  the direction of travel. An opponent leaves the film at his kill message: after
   it the picture is empty.
+- Opponent wing and Opponent tail ride the selected opponent. The wing
+  camera looks in from the right. Side switches wings on the full desk.
+  The tail camera looks forward along the fuselage. Drag to turn either
+  camera. Both positions were checked on a taxiing I-16 in Film Viewer 3.08.
+- Follow opponent uses Film Viewer's level `follow` camera. It holds the
+  opponent in frame while the aircraft banks. Drag to move around the
+  aircraft or change height. A loop can turn its heading around abruptly.
 - Over your shoulder, From your wing — cameras on your airframe that turn to
   hold the opponent: a piece of your aircraft close, him beyond.
 - Behind you — fastened to your airframe behind the tail, so it stays there
@@ -284,9 +321,9 @@ the two-aircraft cameras then take whoever comes nearest.
   opens above and behind the right wing, looking along it. Keep this place keeps
   it under the aircraft's type (as `planes long` names it, so the playhead must
   be where that aircraft flies); choosing the camera on that type opens at the
-  first place kept. Film Viewer moves the flaps in a film, not the ailerons or
-  elevators (a 105°/s roll of a La-7 showed them still): it shows flaps, the
-  belly and the wing, not the controls working.
+  first place kept. The recording Typhoon's controls appeared still in the
+  3.08 tests. On another pilot's I-16 the aileron, rudder and elevator moved
+  during the take-off roll. Check the aircraft and angle before cutting.
 - Ride the bomb — from just before a release to the blast; offered when a bomb,
   rocket or torpedo leaves during the shot. A drop moment starts with it.
 
@@ -389,9 +426,14 @@ with `?release` in the page's address, which shows the page as a release does.
 Motion blur, the slowest effect and the finest, renders each video four times
 at 120 fps, the viewer's most, each pass a quarter of a frame (1/480 s) after
 the one before, and ffmpeg weaves the passes and makes each frame the mean of
-all the frames in its time, as a 360° shutter does: eight frames a frame at
-60 fps, sixteen at 30. The blur is made of the viewer's own frames: nothing is
-guessed. It is ticked from the start, since 30 frames without it look jerky.
+the frames of 1/30 s round it: at 30 fps its own time, as a 360° shutter does,
+sixteen frames a frame; at 60 fps the same sixteen, each window overlapping
+the next. A 60 fps frame's own 1/60 s (eight frames) showed half the streak:
+side by side on a tripod shot (22 Nov 2026) the 1/30 s looked more natural, and
+the operator chose it. No real shutter stays open longer than a frame, but
+nothing here is exposed: a mean is as bright however many frames make it, and
+the viewer renders no more for it. The blur is made of the viewer's own frames:
+nothing is guessed. It is ticked from the start, since 30 frames without it look jerky.
 A film camera's 180° (half of them) left too little to see; two a frame at
 120 fps gave a double image instead of a streak. At 30 fps, on a fast roll (a
 15 s render at 1080p30), one pass drew the aircraft's edges as four steps and
@@ -933,6 +975,19 @@ What the film tells, measured:
 - **Not in the film:** indicated airspeed, throttle, fuel, ammunition left, flaps, gear, angle of attack,
   damage, the controls, the aircraft type and side, the terrain's height, the wind, and other players'
   rounds and hits.
+
+## Film Viewer 3.08 (22 December 2026)
+
+The 64-bit DX11 viewer is in `ah64/ahfilm.exe`. Protocol 13 adds a longer greeting and a `tools`
+command for discovering other editors. Quick Shots reads the whole greeting through `.end` and
+still uses the same camera, track and video commands. To replay a fixed F5 view saved in a new
+recording, choose Cockpit and turn on As recorded. HiTech also fixed the tilted view of the
+airfield after the recorder dies.
+
+On the first open of an older terrain, the viewer can send several download questions before
+the `opened` line. The desk allows up to 30 minutes for a reply after a question. Even a failed
+terrain set download can be followed by `opened`, so Quick Shots checks both before reading
+events and tracks. Recheck low shots on the new terrain and water.
 
 ## What was measured in the viewer, and what would help
 

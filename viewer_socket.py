@@ -31,6 +31,8 @@ class Viewer:
             if line == ".end":
                 break
             if line.startswith("waiting for the user:"):
+                # A 3.08 terrain set can take longer than ten minutes after the user accepts.
+                self.sock.settimeout(max(self.patience, 1800))
                 progress("Look at Film Viewer: " + line.partition(":")[2].strip())
             lines.append(line)
         errors = [line[7:] for line in lines if line.startswith("error:")]

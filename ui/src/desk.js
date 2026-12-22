@@ -168,7 +168,7 @@ export function castOf(shot, planes) {
 }
 
 // Cameras that stand anywhere round an aircraft: `orbit` degrees round it, `distance` and `height` feet.
-export const FREE = ["pair", "follow", "fixed", "ambush", "escort"];
+export const FREE = ["pair", "follow", "formation", "fixed", "ambush", "escort"];
 // The lens that makes a 38 ft fighter a quarter of the picture's width from that far.
 export const lens = distance => Math.round(2 * Math.atan(38 / (distance * .5)) * 180 / Math.PI);
 // Close first: unrated, the nearer aircraft should dominate the picture. Further back the lens grows longer, so
@@ -206,6 +206,12 @@ export const ANGLES = [
   {key: "closeThem", label: "Close on opponent", hint: "His aircraft big, from any side", pair: true, rate: false,
     make: c => [145, -145, 35, -35, 90, -90].map(orbit =>
       ({kind: "escort", watch: "hero", hero: c.other, target: c.lead, orbit, distance: 110, height: 14, fov: 28}))},
+  {key: "opponentWing", label: "Opponent wing", hint: "Look in from the wingtip", pair: true, rate: false,
+    make: c => SIDES.map(side => ({kind: "opponentWing", hero: c.lead, target: c.other, side, turn: 0, tilt: 0, fov: 72}))},
+  {key: "opponentTail", label: "Opponent tail", hint: "Look along the fuselage", pair: true, rate: false,
+    make: c => [{kind: "opponentTail", hero: c.lead, target: c.other, side: "right", turn: 0, tilt: 0, fov: 72}]},
+  {key: "formation", label: "Follow opponent", hint: "Keep the horizon level", pair: true, rate: false,
+    make: c => [{kind: "formation", hero: c.lead, target: c.other, orbit: 35, distance: 110, height: 14, fov: 28}]},
   {key: "shoulder", label: "Over your shoulder", hint: "Your canopy close, him beyond", pair: true,
     make: c => SIDES.map(side => ({kind: "shoulder", hero: c.lead, target: c.other, side, fov: 66}))},
   {key: "wing", label: "From your wing", hint: "Wingtip camera locked on him", pair: true,
@@ -248,7 +254,7 @@ const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 // aircraft, and up when the hand goes down. A long lens moves finer. `width` is the picture's in pixels.
 // Cameras on the airframe turn where they look instead: the scene follows the hand, as a free camera's does.
 // Over your shoulder and from your wing, locked on him, they keep him in frame and do not turn.
-const AIRFRAME = ["cockpit", "nose", "belly", "gear", "airframe", "wing", "shoulder"];
+const AIRFRAME = ["cockpit", "nose", "belly", "gear", "airframe", "opponentWing", "opponentTail", "wing", "shoulder"];
 export const turnable = shot => AIRFRAME.includes(shot.kind) && !(["shoulder", "wing"].includes(shot.kind) && shot.target != null);
 export function dragCamera(shot, dx, dy, width) {
   if (AIRFRAME.includes(shot.kind)) {
@@ -259,7 +265,7 @@ export function dragCamera(shot, dx, dy, width) {
   const way = shot.kind === "pair" || (shot.kind === "escort" && shot.watch !== "hero") ? 1 : -1;
   const orbit = shot.orbit + way * dx * shot.fov / (width * .4);
   return {...shot, orbit: Math.round(((((orbit + 180) % 360) + 360) % 360 - 180) * 10) / 10,
-    height: Math.round(clamp(shot.height + dy * shot.distance / (width * .35), -2000, 5000))};
+    height: Math.round(clamp(shot.height + dy * shot.distance / (width * .35), ...KEYED.height))};
 }
 // One notch of the wheel zooms the lens: the aircraft grows without the camera going nearer, which would distort it.
 export function zoomCamera(shot, closer) {
@@ -269,7 +275,7 @@ export function zoomCamera(shot, closer) {
 // With Shift the wheel moves the camera itself nearer or further: the aircraft grows and the perspective deepens.
 export function dollyCamera(shot, closer) {
   const distance = shot.distance * (closer ? .9 : 1.1);
-  return {...shot, distance: clamp(Math[closer ? "floor" : "ceil"](distance), 20, 10000)};
+  return {...shot, distance: clamp(Math[closer ? "floor" : "ceil"](distance), ...KEYED.distance)};
 }
 
 export function candidates(shot, cast) {
@@ -368,13 +374,14 @@ export function momentSentence(event) {
   return ["You fired, no hits", `${count(fight.bursts, "burst")}, ${took}`];
 }
 
-// A replay's day as people say it (its file's time, seconds since 1970): today and yesterday with the time, the
-// weekday within a week, else the date. Names in English like the page; the time as this PC writes it.
+// A replay's day as people say it (its file's time, seconds since 1970): today, yesterday, the weekday within a week,
+// else the date; each with the hour it was saved, which is when it was flown. Names in English like the page; the time
+// as this PC writes it.
 export function dayOf(seconds, now = Date.now()) {
   const at = new Date(seconds * 1000), midnight = date => new Date(date).setHours(0, 0, 0, 0);
   const days = Math.round((midnight(now) - midnight(at)) / 864e5), time = at.toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
   if (days === 0 || days === 1) return `${days ? "Yesterday" : "Today"}, ${time}`;
-  return at.toLocaleDateString("en-US", days > 0 && days < 7 ? {weekday: "long"} : {day: "numeric", month: "long", year: "numeric"});
+  return `${at.toLocaleDateString("en-US", days > 0 && days < 7 ? {weekday: "long"} : {day: "numeric", month: "long", year: "numeric"})}, ${time}`;
 }
 
 // The simple desk films a kill as one shot through the observer, from closing in to flying on (the stretch of the
@@ -408,7 +415,8 @@ export function momentLabel(event) {
 // The observer can be directed. A keyframe is a framing (where the ship sits, its lens, and whom it watches) kept at
 // a moment of the shot; between keyframes the ship glides from one to the next (shot_plan.py: _glide, framed and
 // _watching, the same numbers). A keyframe saved before they said whom to watch watches whom the shot does.
-export const KEYED = {orbit: [-Infinity, Infinity], distance: [20, 10000], height: [-2000, 5000], fov: [6, 140]};
+// As shot_plan.py's: a tripod put on the ground by a click can stand miles off and far below a high aircraft.
+export const KEYED = {orbit: [-Infinity, Infinity], distance: [20, 60000], height: [-45000, 45000], fov: [6, 140]};
 export const keyable = shot => shot?.kind === "escort";
 const framing = from => Object.fromEntries([...Object.keys(KEYED), "watch"].filter(name => from[name] != null).map(name => [name, from[name]]));
 
@@ -454,9 +462,22 @@ export function reframe(shot, t, next) {
   if (!shot.keys?.length) return next;
   // A tripod stands where its one keyframe is: a change moves it, wherever the playhead is, and it stays one place.
   const at = shot.zoom === "hold" && shot.keys.length === 1 ? 0 : keyAt(shot, t), key = {t: Math.round(t * 100) / 100, ...framing(next)};
-  const keys = at >= 0 ? shot.keys.map((k, i) => i === at ? {...key, t: k.t} : k) : [...shot.keys, key].sort((a, b) => a.t - b.t);
+  const keys = at >= 0 ? shot.keys.map((k, i) => i === at ? {...key, t: k.t, ...(k.span && {span: k.span})} : k) : [...shot.keys, key].sort((a, b) => a.t - b.t);
   return {...next, ...framing(shot), keys};
 }
+
+// A tripod or a path of its own stays where its keyframes put it over the stretch they were placed on: when the
+// shot's stretch changes (trimmed, or a copy cut to a later part), each keyframe that has none keeps that one (`span`),
+// and the desk works its point out there (Desk._anchored), so nothing moves and a keyframe may lie outside the shot.
+export function anchored(before, next) {
+  if (!before || before.id !== next?.id || next.path !== "own" || !next.keys?.length || !next.keys.some(key => !key.span)
+    || (before.start === next.start && before.end === next.end)) return next;
+  return {...next, keys: next.keys.map(key => key.span ? key : {...key, span: [before.start, before.end]})};
+}
+
+// How a path of its own goes from point to point (shot_plan.py's EASES): [value, label, what it does].
+export const EASES = [["both", "Smooth", "Sets off and arrives gently"], ["in", "Ease in", "Sets off gently, arrives at speed"],
+  ["out", "Ease out", "Sets off at speed, arrives gently"], ["linear", "Linear", "The same speed all the way"]];
 
 // The keyframe at the playhead put there, or taken away when there is one. The first keeps the shot's camera as it
 // is; with the last one gone the shot keeps that one's camera, flying with the aircraft again.

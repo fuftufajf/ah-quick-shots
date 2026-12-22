@@ -11,6 +11,9 @@ Unofficial: not made by, endorsed by or affiliated with HiTech Creations.
 STARTING
 --------
 
+With Aces High III 3.08, use 64-bit Windows and DirectX 11. Let the game
+finish downloading its graphics before opening Film Viewer.
+
 1. Start Film Viewer: start Aces High and in its main menu choose
    Editing Tools, then Film Viewer. The game closes and Film Viewer opens.
 2. Double-click "AH Quick Shots" on your desktop. The first start puts that
@@ -36,6 +39,10 @@ back.
    replay; Any place lets you film any part of it.
 3. Camera: Observer flies beside you and films the fight, Tripod stands
    still and follows, Pilot's view is what you saw from the cockpit.
+   Choose an opponent to use Opponent wing, Opponent tail or Follow
+   opponent. The first two cameras travel with the airframe. Follow
+   opponent keeps the horizon level. Close on opponent uses the aircraft's
+   heading at low speed.
    Left, Right, Higher, Lower, Closer and Farther move the camera; - 2 s
    and + 2 s make the shot longer or shorter. Watch it plays the shot in
    Film Viewer's window, with sound. Then press Use this camera.
@@ -52,7 +59,9 @@ GOOD TO KNOW
 
 - Keep this folder where its path has no spaces, for example
   C:\ah-quick-shots. Film Viewer cannot write a video to a path with spaces.
-- Film Viewer does not run beside the game: close the game first.
+- Close the game before starting Film Viewer.
+- Older replays may need a terrain download followed by a terrain set.
+  Confirm each prompt in Film Viewer. If a download stops, reopen the film.
 - AH Quick Shots has no window of its own. It stops when you sign out of
   Windows, or end "pythonw.exe" in Task Manager.
 - Updating: end "pythonw.exe" in Task Manager, then unzip the new version
